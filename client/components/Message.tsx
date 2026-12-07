@@ -1,6 +1,9 @@
 "use client";
 
-import { Bot, User } from "lucide-react";
+import { useState } from "react";
+import { Bot, Check, Copy, User } from "lucide-react";
+import { COPY_FEEDBACK_DURATION_MS } from "@/constants";
+import { MessageRole } from "@/enums";
 import { ChatMessage } from "@/types";
 import Sources from "./Sources";
 
@@ -9,29 +12,53 @@ interface MessageProps {
 }
 
 export default function Message({ message }: MessageProps) {
-  const isUser = message.role === "user";
+  const isUser = message.role === MessageRole.USER;
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(message.content);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), COPY_FEEDBACK_DURATION_MS);
+    } catch {
+      // Clipboard API unavailable
+    }
+  };
+
+  const inputTokens =
+    typeof message.usage?.input_tokens === "number"
+      ? message.usage.input_tokens
+      : undefined;
+  const outputTokens =
+    typeof message.usage?.output_tokens === "number"
+      ? message.usage.output_tokens
+      : undefined;
+  const totalTokens =
+    typeof message.usage?.total_tokens === "number"
+      ? message.usage.total_tokens
+      : undefined;
 
   return (
     <div
       className={`
-        flex gap-3
+        animate-fade-in-up flex gap-3
         ${isUser ? "justify-end" : "justify-start"}
       `}
     >
       {!isUser && (
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-zinc-100">
-          <Bot size={18} className="text-zinc-800" />
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-zinc-200/80 bg-white shadow-2xs">
+          <Bot size={17} className="text-indigo-600" />
         </div>
       )}
 
-      <div className="max-w-[85%]">
+      <div className={`max-w-[85%] sm:max-w-[80%] ${isUser ? "items-end" : ""}`}>
         <div
           className={`
             rounded-2xl px-4 py-3
             ${
               isUser
-                ? "rounded-br-md bg-zinc-900 text-white"
-                : "rounded-bl-md border border-zinc-200 bg-white text-zinc-800 shadow-sm"
+                ? "rounded-br-md bg-zinc-900 text-white shadow-xs"
+                : "rounded-bl-md border border-zinc-200/90 bg-white text-zinc-800 shadow-xs"
             }
           `}
         >
@@ -40,20 +67,50 @@ export default function Message({ message }: MessageProps) {
           </p>
         </div>
 
-        {!isUser && message.references && message.references.length > 0 && (
-          <Sources references={message.references} />
+        {!isUser && (
+          <div className="mt-1.5 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleCopy}
+              aria-label="Copy answer"
+              className="
+                inline-flex items-center gap-1 rounded-lg px-2 py-1
+                text-[11px] font-medium text-zinc-400
+                transition hover:bg-zinc-200/60 hover:text-zinc-700
+              "
+            >
+              {copied ? (
+                <>
+                  <Check size={12} className="text-emerald-600" />
+                  <span className="text-emerald-600">Copied</span>
+                </>
+              ) : (
+                <>
+                  <Copy size={12} />
+                  <span>Copy</span>
+                </>
+              )}
+            </button>
+
+            {typeof totalTokens === "number" && totalTokens > 0 && (
+              <span className="text-[11px] text-zinc-400">
+                {typeof inputTokens === "number" &&
+                typeof outputTokens === "number"
+                  ? `${inputTokens.toLocaleString()} in · ${outputTokens.toLocaleString()} out · ${totalTokens.toLocaleString()} total tokens`
+                  : `${totalTokens.toLocaleString()} tokens`}
+              </span>
+            )}
+          </div>
         )}
 
-        {!isUser && message.usage?.total_tokens && (
-          <p className="mt-2 text-xs text-zinc-400">
-            {message.usage.total_tokens} tokens
-          </p>
+        {!isUser && message.references && message.references.length > 0 && (
+          <Sources references={message.references} />
         )}
       </div>
 
       {isUser && (
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-zinc-200">
-          <User size={18} className="text-zinc-600" />
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-zinc-200 text-zinc-700">
+          <User size={17} />
         </div>
       )}
     </div>

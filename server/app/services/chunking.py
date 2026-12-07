@@ -1,23 +1,17 @@
-def chunk_text(
-    text: str,
-    chunk_size: int = 1000,
-    chunk_overlap: int = 200,
-) -> list[str]:
-    """
-    Split text into overlapping chunks.
+from langchain_core.documents import Document
+from langchain_text_splitters import RecursiveCharacterTextSplitter
 
-    Args:
-        text: Text to split.
-        chunk_size: Maximum characters per chunk.
-        chunk_overlap: Characters shared between chunks.
+from app.constants import (
+    CHUNK_SEPARATORS,
+    DEFAULT_CHUNK_OVERLAP,
+    DEFAULT_CHUNK_SIZE,
+)
 
-    Returns:
-        List of text chunks.
-    """
 
-    if not text.strip():
-        return []
-
+def _build_splitter(
+    chunk_size: int = DEFAULT_CHUNK_SIZE,
+    chunk_overlap: int = DEFAULT_CHUNK_OVERLAP,
+) -> RecursiveCharacterTextSplitter:
     if chunk_size <= 0:
         raise ValueError("chunk_size must be greater than 0")
 
@@ -25,35 +19,66 @@ def chunk_text(
         raise ValueError("chunk_overlap cannot be negative")
 
     if chunk_overlap >= chunk_size:
-        raise ValueError(
-            "chunk_overlap must be smaller than chunk_size"
-        )
+        raise ValueError("chunk_overlap must be smaller than chunk_size")
 
-    chunks = []
+    return RecursiveCharacterTextSplitter(
+        chunk_size=chunk_size,
+        chunk_overlap=chunk_overlap,
+        length_function=len,
+        separators=CHUNK_SEPARATORS,
+    )
 
-    start = 0
-    text_length = len(text)
 
-    while start < text_length:
-        end = start + chunk_size
+def chunk_text(
+    text: str,
+    chunk_size: int = DEFAULT_CHUNK_SIZE,
+    chunk_overlap: int = DEFAULT_CHUNK_OVERLAP,
+) -> list[str]:
+    """
+    Split text into overlapping chunks using LangChain's RecursiveCharacterTextSplitter.
+    """
+    if not text.strip():
+        return []
 
-        chunk = text[start:end].strip()
+    splitter = _build_splitter(chunk_size=chunk_size, chunk_overlap=chunk_overlap)
+    return [chunk.strip() for chunk in splitter.split_text(text) if chunk.strip()]
 
-        if chunk:
-            chunks.append(chunk)
 
-        if end >= text_length:
-            break
+def split_pdf_documents(
+    pages: list[Document],
+    chunk_size: int = DEFAULT_CHUNK_SIZE,
+    chunk_overlap: int = DEFAULT_CHUNK_OVERLAP,
+) -> list[Document]:
+    """
+    Split LangChain page Documents into chunk Documents while preserving page_number
+    and assigning sequential chunk_index metadata.
+    """
+    if not pages:
+        return []
 
-        start = end - chunk_overlap
+    splitter = _build_splitter(chunk_size=chunk_size, chunk_overlap=chunk_overlap)
+    split_docs = splitter.split_documents(pages)
+
+    chunks: list[Document] = []
+    chunk_index = 0
+
+    for doc in split_docs:
+        content = doc.page_content.strip()
+        if not content:
+            continue
+
+        metadata = dict(doc.metadata)
+        metadata["chunk_index"] = chunk_index
+        chunks.append(Document(page_content=content, metadata=metadata))
+        chunk_index += 1
 
     return chunks
 
 
 def create_document_chunks(
     pages: list[dict],
-    chunk_size: int = 1000,
-    chunk_overlap: int = 200,
+    chunk_size: int = DEFAULT_CHUNK_SIZE,
+    chunk_overlap: int = DEFAULT_CHUNK_OVERLAP,
 ) -> list[dict]:
     """
     Create chunks while preserving the original PDF page number.
@@ -68,26 +93,26 @@ def create_document_chunks(
             ...
         ]
     """
-
-    chunks = []
-    chunk_index = 0
-
-    for page in pages:
-        page_chunks = chunk_text(
-            text=page["content"],
-            chunk_size=chunk_size,
-            chunk_overlap=chunk_overlap,
+    lc_pages = [
+        Document(
+            page_content=page["content"],
+            metadata={"page_number": page["page_number"]},
         )
+        for page in pages
+        if page.get("content", "").strip()
+    ]
 
-        for content in page_chunks:
-            chunks.append(
-                {
-                    "page_number": page["page_number"],
-                    "chunk_index": chunk_index,
-                    "content": content,
-                }
-            )
+    split_docs = split_pdf_documents(
+        lc_pages,
+        chunk_size=chunk_size,
+        chunk_overlap=chunk_overlap,
+    )
 
-            chunk_index += 1
-
-    return chunks
+    return [
+        {
+            "page_number": doc.metadata["page_number"],
+            "chunk_index": doc.metadata["chunk_index"],
+            "content": doc.page_content,
+        }
+        for doc in split_docs
+    ]

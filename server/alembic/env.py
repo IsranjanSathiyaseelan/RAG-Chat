@@ -6,8 +6,7 @@ from sqlalchemy import engine_from_config, pool
 from alembic import context
 
 from app.db.database import Base
-from app.models.document import Document
-from app.models.document_chunk import DocumentChunk
+from app.models import ChatMessage, Document, DocumentChunk  # noqa: F401
 
 
 # Load environment variables from .env

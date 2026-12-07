@@ -1,10 +1,17 @@
 import os
+from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from app.api import chat, documents
+from app.constants import (
+    API_DESCRIPTION,
+    API_TITLE,
+    API_VERSION,
+    DEFAULT_CORS_ORIGINS,
+)
 from app.db.database import Base, engine
 from app.models import (
     Document,
@@ -14,11 +21,10 @@ from app.models import (
 from app.services.llm import ask_llm
 
 
-# --------------------------------------------------
-# Database
-# --------------------------------------------------
-
-Base.metadata.create_all(bind=engine)
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    Base.metadata.create_all(bind=engine)
+    yield
 
 
 # --------------------------------------------------
@@ -26,9 +32,10 @@ Base.metadata.create_all(bind=engine)
 # --------------------------------------------------
 
 app = FastAPI(
-    title="PDF RAG Chat API",
-    description="RAG API for asking questions about uploaded PDF documents",
-    version="1.0.0",
+    title=API_TITLE,
+    description=API_DESCRIPTION,
+    version=API_VERSION,
+    lifespan=lifespan,
 )
 
 
@@ -40,7 +47,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=os.getenv(
         "CORS_ORIGINS",
-        "http://localhost:3000,http://127.0.0.1:3000",
+        DEFAULT_CORS_ORIGINS,
     ).split(","),
     allow_credentials=True,
     allow_methods=["*"],
@@ -84,6 +91,9 @@ def health():
 
 @app.post("/api/test-llm")
 def test_llm(request: LLMRequest):
+    if not request.question.strip():
+        raise HTTPException(status_code=400, detail="Question cannot be empty.")
+
     answer = ask_llm(request.question)
 
     return {

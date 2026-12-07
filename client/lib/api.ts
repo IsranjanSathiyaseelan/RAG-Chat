@@ -1,6 +1,10 @@
 import axios from "axios";
 
 import {
+  HEALTH_CHECK_TIMEOUT_MS,
+  SERVER_UNAVAILABLE_MESSAGE,
+} from "@/constants";
+import {
   ChatHistoryItem,
   ChatRequest,
   ChatResponse,
@@ -15,7 +19,7 @@ const api = axios.create({
   baseURL: process.env.NEXT_PUBLIC_API_URL,
 });
 
-export const SERVER_UNAVAILABLE_MESSAGE = "Server is not working.";
+export { SERVER_UNAVAILABLE_MESSAGE };
 
 api.interceptors.response.use(
   (response) => response,
@@ -28,6 +32,17 @@ api.interceptors.response.use(
     return Promise.reject(error);
   }
 );
+
+export async function checkHealth(): Promise<boolean> {
+  try {
+    const response = await api.get<{ status?: string }>(ENDPOINTS.HEALTH, {
+      timeout: HEALTH_CHECK_TIMEOUT_MS,
+    });
+    return response.data?.status === "ok";
+  } catch {
+    return false;
+  }
+}
 
 export async function getDocuments(): Promise<DocumentSummary[]> {
   const response = await api.get<DocumentSummary[]>(

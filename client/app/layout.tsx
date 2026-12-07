@@ -24,7 +24,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className={poppins.variable}>
-      <body className="antialiased">
+      <body className="font-poppins bg-zinc-50 text-zinc-900 antialiased">
         <ToastProvider>{children}</ToastProvider>
       </body>
     </html>

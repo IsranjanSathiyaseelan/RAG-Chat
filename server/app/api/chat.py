@@ -4,10 +4,8 @@ from sqlalchemy.orm import Session
 from app.db.database import get_db
 from app.models.chat import ChatMessage
 from app.models.document_chunk import DocumentChunk
-from app.schemas.chat import ChatRequest
-from app.services.llm import ask_llm
-from app.services.retrieval import retrieve_chunks
-
+from app.schemas.chat import ChatRequest, ChatResponse
+from app.services.rag_graph import run_rag_chat
 
 router = APIRouter(
     prefix="/api/chat",
@@ -15,23 +13,25 @@ router = APIRouter(
 )
 
 
-@router.post("")
+@router.post("", response_model=ChatResponse)
 def chat(
     request: ChatRequest,
     db: Session = Depends(get_db),
 ):
     """
-    Ask a question about a specific PDF document.
+    Ask a question about a specific PDF document using the LangGraph RAG workflow.
     """
+    if not request.question.strip():
+        raise HTTPException(
+            status_code=400,
+            detail="Question cannot be empty.",
+        )
 
     try:
         # Verify that the document contains chunks
         chunk_exists = (
             db.query(DocumentChunk.id)
-            .filter(
-                DocumentChunk.document_id
-                == request.document_id
-            )
+            .filter(DocumentChunk.document_id == request.document_id)
             .first()
         )
 
@@ -41,32 +41,14 @@ def chat(
                 detail="Document not found or has no processed content.",
             )
 
-        # Retrieve relevant chunks
-        chunks = retrieve_chunks(
+        # Run LangGraph RAG pipeline (query contextualization, pgvector retrieval,
+        # relevance grading with retry loop, and grounded generation)
+        result = run_rag_chat(
             db=db,
             document_id=request.document_id,
             question=request.question,
             top_k=request.top_k,
         )
-
-        # Generate answer using ONLY retrieved chunks
-        result = ask_llm(
-            question=request.question,
-            chunks=chunks,
-        )
-
-        # References come from the chunks actually
-        # retrieved and supplied to Gemini
-        references = []
-
-        for chunk in chunks:
-            references.append(
-                {
-                    "chunk_id": chunk.id,
-                    "page_number": chunk.page_number,
-                    "source_text": chunk.content,
-                }
-            )
 
         # Persist conversation to database
         try:
@@ -83,7 +65,7 @@ def chat(
 
         return {
             "answer": result["answer"],
-            "references": references,
+            "references": result["references"],
             "usage": result["usage"],
         }
 
@@ -91,7 +73,6 @@ def chat(
         raise
 
     except Exception as exc:
-        # Log the real error on the server in production.
         print(f"Chat error: {exc}")
 
         raise HTTPException(
@@ -125,4 +106,3 @@ def get_chat_history(
         }
         for message in messages
     ]
-

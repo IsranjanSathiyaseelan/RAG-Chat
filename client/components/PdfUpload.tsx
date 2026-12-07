@@ -1,7 +1,6 @@
 "use client";
 
-import { ChangeEvent, DragEvent, useRef, useState } from "react";
-
+import { ChangeEvent, DragEvent, KeyboardEvent, useRef, useState } from "react";
 import {
   AlertCircle,
   CheckCircle2,
@@ -13,6 +12,13 @@ import {
   X,
 } from "lucide-react";
 
+import {
+  MAX_FILE_SIZE_BYTES,
+  MAX_FILE_SIZE_MB,
+  PDF_EXTENSION,
+  PDF_MIME_TYPE,
+} from "@/constants";
+import { UploadStatus } from "@/enums";
 import { uploadDocument } from "@/lib/api";
 import { UploadDocumentResponse } from "@/types";
 import { useToast } from "@/components/Toast";
@@ -21,31 +27,31 @@ interface PdfUploadProps {
   onUploaded: (document: UploadDocumentResponse) => void;
 }
 
-const MAX_FILE_SIZE = 10 * 1024 * 1024;
-
-type UploadStatus = "idle" | "uploading" | "processing" | "success" | "error";
-
 export default function PdfUpload({ onUploaded }: PdfUploadProps) {
   const { toast } = useToast();
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [dragActive, setDragActive] = useState(false);
-  const [status, setStatus] = useState<UploadStatus>("idle");
+  const [status, setStatus] = useState<UploadStatus>(UploadStatus.IDLE);
+  const [uploadPercent, setUploadPercent] = useState(0);
   const [error, setError] = useState("");
 
   const validateFile = (file: File): boolean => {
     setError("");
 
-    if (file.type !== "application/pdf") {
+    const isPdf =
+      file.type === PDF_MIME_TYPE ||
+      file.name.toLowerCase().endsWith(PDF_EXTENSION);
+    if (!isPdf) {
       const msg = "Only PDF files are allowed.";
       setError(msg);
       toast.error(msg);
       return false;
     }
 
-    if (file.size > MAX_FILE_SIZE) {
-      const msg = "PDF file must be smaller than 10 MB.";
+    if (file.size > MAX_FILE_SIZE_BYTES) {
+      const msg = `PDF file must be smaller than ${MAX_FILE_SIZE_MB} MB.`;
       setError(msg);
       toast.error(msg);
       return false;
@@ -59,12 +65,14 @@ export default function PdfUpload({ onUploaded }: PdfUploadProps) {
       return;
     }
     setSelectedFile(file);
-    setStatus("idle");
+    setStatus(UploadStatus.IDLE);
+    setUploadPercent(0);
     setError("");
   };
 
   const handleInputChange = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
+    event.target.value = "";
     if (file) {
       handleFile(file);
     }
@@ -72,7 +80,9 @@ export default function PdfUpload({ onUploaded }: PdfUploadProps) {
 
   const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
-    if (status === "uploading" || status === "processing") return;
+    if (status === UploadStatus.UPLOADING || status === UploadStatus.PROCESSING) {
+      return;
+    }
     setDragActive(true);
   };
 
@@ -84,7 +94,9 @@ export default function PdfUpload({ onUploaded }: PdfUploadProps) {
   const handleDrop = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
     setDragActive(false);
-    if (status === "uploading" || status === "processing") return;
+    if (status === UploadStatus.UPLOADING || status === UploadStatus.PROCESSING) {
+      return;
+    }
 
     const file = event.dataTransfer.files?.[0];
     if (file) {
@@ -92,30 +104,44 @@ export default function PdfUpload({ onUploaded }: PdfUploadProps) {
     }
   };
 
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (isBusy) return;
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      inputRef.current?.click();
+    }
+  };
+
   const handleUpload = async () => {
-    if (!selectedFile || status === "uploading" || status === "processing") {
+    if (
+      !selectedFile ||
+      status === UploadStatus.UPLOADING ||
+      status === UploadStatus.PROCESSING
+    ) {
       return;
     }
 
-    let uploadStage: "uploading" | "processing" = "uploading";
-    setStatus("uploading");
+    let uploadStage: UploadStatus.UPLOADING | UploadStatus.PROCESSING =
+      UploadStatus.UPLOADING;
+    setStatus(UploadStatus.UPLOADING);
+    setUploadPercent(0);
     setError("");
-    toast.info("Uploading PDF...");
 
     try {
       const result = await uploadDocument(selectedFile, (percent) => {
+        setUploadPercent(percent);
         if (percent >= 100) {
-          uploadStage = "processing";
-          // File bytes sent; server is now processing chunks and embeddings
-          setStatus("processing");
+          uploadStage = UploadStatus.PROCESSING;
+          setStatus(UploadStatus.PROCESSING);
         }
       });
 
-      setStatus("success");
-      toast.success("PDF uploaded and processed successfully.");
+      setStatus(UploadStatus.SUCCESS);
+      toast.success(`Processed "${result.filename}" (${result.chunks} chunks).`);
       onUploaded(result);
       setSelectedFile(null);
-      setStatus("idle");
+      setStatus(UploadStatus.IDLE);
+      setUploadPercent(0);
 
       if (inputRef.current) {
         inputRef.current.value = "";
@@ -134,19 +160,22 @@ export default function PdfUpload({ onUploaded }: PdfUploadProps) {
       }
 
       setError(message);
-      if (uploadStage === "uploading") {
+      if (uploadStage === UploadStatus.UPLOADING) {
         toast.error(`PDF upload failure: ${message}`);
       } else {
         toast.error(`PDF processing failure: ${message}`);
       }
-      setStatus("error");
+      setStatus(UploadStatus.ERROR);
     }
   };
 
   const removeFile = () => {
-    if (status === "uploading" || status === "processing") return;
+    if (status === UploadStatus.UPLOADING || status === UploadStatus.PROCESSING) {
+      return;
+    }
     setSelectedFile(null);
-    setStatus("idle");
+    setStatus(UploadStatus.IDLE);
+    setUploadPercent(0);
     setError("");
 
     if (inputRef.current) {
@@ -154,11 +183,16 @@ export default function PdfUpload({ onUploaded }: PdfUploadProps) {
     }
   };
 
-  const isBusy = status === "uploading" || status === "processing";
+  const isBusy =
+    status === UploadStatus.UPLOADING || status === UploadStatus.PROCESSING;
 
   return (
-    <div className="w-full max-w-2xl">
+    <div className="w-full">
       <div
+        role="button"
+        tabIndex={isBusy ? -1 : 0}
+        aria-disabled={isBusy}
+        onKeyDown={handleKeyDown}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
@@ -168,56 +202,58 @@ export default function PdfUpload({ onUploaded }: PdfUploadProps) {
           }
         }}
         className={`
-          relative cursor-pointer
-          rounded-3xl border-2 border-dashed
-          p-8 sm:p-10 text-center
-          transition-all duration-200
-          ${
-            isBusy
-              ? "opacity-60 cursor-not-allowed border-zinc-200 bg-zinc-50"
-              : dragActive
-                ? "border-zinc-500 bg-zinc-50/70"
-                : "border-zinc-200 bg-white hover:border-zinc-300 hover:bg-zinc-50/40"
+          group relative cursor-pointer rounded-3xl border-2 border-dashed
+          p-7 text-center transition-all duration-200 sm:p-9
+          focus:outline-none focus:ring-2 focus:ring-indigo-500/40
+          ${isBusy
+            ? "cursor-not-allowed border-zinc-200 bg-zinc-50 opacity-60"
+            : dragActive
+              ? "border-indigo-500 bg-indigo-50/50 shadow-sm"
+              : "border-zinc-200 bg-white hover:border-indigo-300 hover:bg-zinc-50/60"
           }
         `}
       >
         <input
           ref={inputRef}
           type="file"
-          accept="application/pdf"
+          accept="application/pdf,.pdf"
           disabled={isBusy}
           onChange={handleInputChange}
           className="hidden"
           aria-label="Upload PDF file"
         />
 
-        <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-violet-100 transition-transform duration-200 hover:scale-105">
-          <UploadCloud size={30} className="text-zinc-600" />
+        <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600 transition-transform duration-200 group-hover:scale-105">
+          <UploadCloud size={28} />
         </div>
 
-        <h3 className="text-lg font-semibold text-zinc-900">Upload your PDF</h3>
+        <h3 className="text-base font-semibold text-zinc-900 sm:text-lg">
+          {dragActive ? "Drop your PDF here" : "Upload your PDF"}
+        </h3>
 
-        <p className="mt-2 text-sm text-zinc-500">
-          Drag and drop your document here, or click to browse
+        <p className="mt-1.5 text-sm text-zinc-500">
+          Drag and drop a file here, or{" "}
+          <span className="font-medium text-indigo-600">browse</span>
         </p>
 
-        <p className="mt-3 text-xs text-zinc-400">PDF only · Maximum 10 MB</p>
+        <p className="mt-3 text-xs text-zinc-400">
+          PDF format · Up to {MAX_FILE_SIZE_MB} MB
+        </p>
       </div>
 
-      {/* Selected file card & Status UI */}
+      {/* Selected file card */}
       {selectedFile && (
-        <div className="mt-4 rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm transition-all">
+        <div className="animate-fade-in-up mt-4 rounded-2xl border border-zinc-200 bg-white p-4 text-left shadow-sm sm:p-5">
           <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-red-50">
-              <FileText size={21} className="text-red-500" />
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-red-50 text-red-500">
+              <FileText size={20} />
             </div>
 
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-semibold text-zinc-900">
                 {selectedFile.name}
               </p>
-
-              <p className="mt-1 text-xs text-zinc-500">
+              <p className="mt-0.5 text-xs text-zinc-500">
                 {(selectedFile.size / 1024 / 1024).toFixed(2)} MB
               </p>
             </div>
@@ -232,62 +268,63 @@ export default function PdfUpload({ onUploaded }: PdfUploadProps) {
                 aria-label="Remove selected file"
                 className="rounded-lg p-2 text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-700"
               >
-                <X size={18} />
+                <X size={17} />
               </button>
             )}
           </div>
 
-          {/* Animated States */}
-          {status === "uploading" && (
-            <div className="mt-4 rounded-xl border border-blue-100 bg-blue-50/60 p-4">
+          {status === UploadStatus.UPLOADING && (
+            <div className="mt-4 rounded-xl border border-indigo-100 bg-indigo-50/50 p-3.5">
               <div className="flex items-center gap-3">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-100">
-                  <Upload size={18} className="animate-bounce text-blue-600" />
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-100">
+                  <Upload size={16} className="text-indigo-600" />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between">
-                    <p className="text-xs font-semibold text-blue-900">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-indigo-950">
                       Uploading PDF...
-                    </p>
-                    <span className="text-[11px] font-medium text-blue-700">
-                      Sending file
+                    </span>
+                    <span className="font-medium text-indigo-700">
+                      {uploadPercent}%
                     </span>
                   </div>
-                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-blue-200">
-                    <div className="h-full w-full animate-pulse rounded-full bg-blue-600" />
+                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-indigo-100">
+                    <div
+                      className="h-full rounded-full bg-indigo-600 transition-all duration-200"
+                      style={{ width: `${Math.max(uploadPercent, 8)}%` }}
+                    />
                   </div>
                 </div>
               </div>
             </div>
           )}
 
-          {status === "processing" && (
-            <div className="mt-4 rounded-xl border border-zinc-100 bg-zinc-50/60 p-4">
+          {status === UploadStatus.PROCESSING && (
+            <div className="mt-4 rounded-xl border border-zinc-200/80 bg-zinc-50 p-3.5">
               <div className="flex items-center gap-3">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-zinc-100">
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-zinc-200/70">
                   <LoaderCircle
-                    size={18}
-                    className="animate-spin text-zinc-600"
+                    size={16}
+                    className="animate-spin text-zinc-700"
                   />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between">
-                    <p className="text-xs font-semibold text-zinc-900">
-                      Processing document...
-                    </p>
-                    <span className="text-[11px] font-medium text-zinc-700">
-                      Extracting & Embedding
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-zinc-900">
+                      Indexing document...
+                    </span>
+                    <span className="text-[11px] font-medium text-zinc-500">
+                      Chunking & embedding
                     </span>
                   </div>
                   <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-zinc-200">
-                    <div className="h-full w-2/3 animate-pulse rounded-full bg-zinc-600" />
+                    <div className="h-full w-3/4 animate-pulse rounded-full bg-indigo-600" />
                   </div>
                 </div>
               </div>
             </div>
           )}
 
-          {/* Upload & Process button */}
           <button
             type="button"
             onClick={(event) => {
@@ -296,28 +333,26 @@ export default function PdfUpload({ onUploaded }: PdfUploadProps) {
             }}
             disabled={isBusy}
             className="
-              mt-4 flex w-full items-center
-              justify-center gap-2 rounded-xl
-              bg-zinc-600 px-4 py-3
+              mt-4 flex w-full items-center justify-center gap-2
+              rounded-xl bg-zinc-900 px-4 py-3
               text-sm font-semibold text-white
-              transition hover:bg-zinc-700
-              disabled:cursor-not-allowed
-              disabled:opacity-60
+              transition hover:bg-zinc-800
+              disabled:cursor-not-allowed disabled:opacity-60
             "
           >
-            {status === "uploading" ? (
+            {status === UploadStatus.UPLOADING ? (
               <>
-                <Loader2 size={18} className="animate-spin" />
+                <Loader2 size={17} className="animate-spin" />
                 Uploading PDF...
               </>
-            ) : status === "processing" ? (
+            ) : status === UploadStatus.PROCESSING ? (
               <>
-                <Loader2 size={18} className="animate-spin" />
-                Processing PDF...
+                <Loader2 size={17} className="animate-spin" />
+                Chunking & Embedding...
               </>
             ) : (
               <>
-                <CheckCircle2 size={18} />
+                <CheckCircle2 size={17} />
                 Upload & Process
               </>
             )}
@@ -326,7 +361,7 @@ export default function PdfUpload({ onUploaded }: PdfUploadProps) {
       )}
 
       {error && (
-        <div className="mt-4 flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600">
+        <div className="mt-4 flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-left text-sm text-red-600">
           <AlertCircle size={17} className="shrink-0" />
           <span>{error}</span>
         </div>

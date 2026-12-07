@@ -4,6 +4,7 @@ import React, {
   createContext,
   useCallback,
   useContext,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -14,7 +15,13 @@ import {
   Info,
   X,
 } from "lucide-react";
-import { ToastItem, ToastType } from "@/types";
+import {
+  TOAST_AUTO_DISMISS_MS,
+  TOAST_DUPLICATE_WINDOW_MS,
+  TOAST_RETENTION_WINDOW_MS,
+} from "@/constants";
+import { ToastType } from "@/enums";
+import { ToastItem } from "@/types";
 
 interface ToastContextValue {
   showToast: (message: string, type?: ToastType) => void;
@@ -38,21 +45,21 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const showToast = useCallback(
-    (message: string, type: ToastType = "info") => {
+    (message: string, type: ToastType = ToastType.INFO) => {
       const trimmed = message.trim();
       if (!trimmed) return;
 
       const now = Date.now();
       const lastShown = recentMessagesRef.current.get(trimmed);
       // Suppress duplicates within 2.5 seconds
-      if (lastShown && now - lastShown < 2500) {
+      if (lastShown && now - lastShown < TOAST_DUPLICATE_WINDOW_MS) {
         return;
       }
       recentMessagesRef.current.set(trimmed, now);
 
       // Clean up old entries
       for (const [msg, timestamp] of recentMessagesRef.current.entries()) {
-        if (now - timestamp > 5000) {
+        if (now - timestamp > TOAST_RETENTION_WINDOW_MS) {
           recentMessagesRef.current.delete(msg);
         }
       }
@@ -62,32 +69,34 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
 
       setToasts((prev) => [...prev, newToast]);
 
-      // Auto dismiss after 4 seconds
       setTimeout(() => {
         removeToast(id);
-      }, 4000);
+      }, TOAST_AUTO_DISMISS_MS);
     },
     [removeToast],
   );
 
-  const toast = {
-    success: useCallback(
-      (message: string) => showToast(message, "success"),
-      [showToast],
-    ),
-    error: useCallback(
-      (message: string) => showToast(message, "error"),
-      [showToast],
-    ),
-    warning: useCallback(
-      (message: string) => showToast(message, "warning"),
-      [showToast],
-    ),
-    info: useCallback(
-      (message: string) => showToast(message, "info"),
-      [showToast],
-    ),
-  };
+  const success = useCallback(
+    (message: string) => showToast(message, ToastType.SUCCESS),
+    [showToast],
+  );
+  const error = useCallback(
+    (message: string) => showToast(message, ToastType.ERROR),
+    [showToast],
+  );
+  const warning = useCallback(
+    (message: string) => showToast(message, ToastType.WARNING),
+    [showToast],
+  );
+  const info = useCallback(
+    (message: string) => showToast(message, ToastType.INFO),
+    [showToast],
+  );
+
+  const toast = useMemo(
+    () => ({ success, error, warning, info }),
+    [success, error, warning, info],
+  );
 
   return (
     <ToastContext.Provider value={{ showToast, toast }}>
@@ -100,15 +109,15 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
           let bgClass = "bg-white border-zinc-200 text-zinc-800";
           let icon = <Info className="h-5 w-5 text-blue-500 shrink-0" />;
 
-          if (t.type === "success") {
+          if (t.type === ToastType.SUCCESS) {
             bgClass = "bg-white border-emerald-200 text-zinc-800";
             icon = (
               <CheckCircle2 className="h-5 w-5 text-emerald-500 shrink-0" />
             );
-          } else if (t.type === "error") {
+          } else if (t.type === ToastType.ERROR) {
             bgClass = "bg-white border-red-200 text-zinc-800";
             icon = <AlertCircle className="h-5 w-5 text-red-500 shrink-0" />;
-          } else if (t.type === "warning") {
+          } else if (t.type === ToastType.WARNING) {
             bgClass = "bg-white border-amber-200 text-zinc-800";
             icon = (
               <AlertTriangle className="h-5 w-5 text-amber-500 shrink-0" />
@@ -118,7 +127,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
           return (
             <div
               key={t.id}
-              role={t.type === "error" ? "alert" : "status"}
+              role={t.type === ToastType.ERROR ? "alert" : "status"}
               className={`
                 pointer-events-auto flex items-start gap-3 rounded-2xl border p-4 shadow-lg shadow-zinc-900/5
                 transition-all duration-300 ${bgClass}

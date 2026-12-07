@@ -1,113 +1,169 @@
 import os
-import time
+from functools import lru_cache
+from typing import Any
 
 from dotenv import load_dotenv
-from google import genai
-from google.genai.errors import ServerError
+from langchain_core.documents import Document
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
+from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
+from langchain_google_genai import ChatGoogleGenerativeAI
 
+from app.constants import (
+    DEFAULT_LLM_MAX_RETRIES,
+    DEFAULT_LLM_TEMPERATURE,
+    DEFAULT_MODEL_NAME,
+    NOT_FOUND_MESSAGE,
+    SYSTEM_INSTRUCTION,
+)
 
 load_dotenv()
 
-
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
-
-if not GEMINI_API_KEY:
-    raise RuntimeError("GEMINI_API_KEY is not configured")
+MODEL_NAME = os.getenv("GEMINI_MODEL", DEFAULT_MODEL_NAME)
 
 
-client = genai.Client(
-    api_key=GEMINI_API_KEY
-)
+def _get_api_key() -> str:
+    api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+    if not api_key:
+        raise RuntimeError("GEMINI_API_KEY is not configured")
+    return api_key
 
 
-MODEL_NAME = "gemini-3.1-flash-lite"
-
-SYSTEM_INSTRUCTION = """
-You are a PDF question-answering assistant.
-
-Answer the user's question ONLY using the provided PDF context.
-
-Rules:
-- Do not use outside knowledge.
-- Do not guess.
-- Do not invent information.
-- Do not assume information that is not present in the context.
-- The provided PDF context is the only source of truth.
-- If the answer cannot be found in the provided PDF context, respond exactly:
-
-I couldn't find that information in the uploaded document.
-
-Give a clear and concise answer.
-"""
+@lru_cache(maxsize=4)
+def get_chat_model(
+    temperature: float = DEFAULT_LLM_TEMPERATURE,
+) -> ChatGoogleGenerativeAI:
+    """Return a cached LangChain ChatGoogleGenerativeAI instance."""
+    return ChatGoogleGenerativeAI(
+        model=MODEL_NAME,
+        google_api_key=_get_api_key(),
+        temperature=temperature,
+        max_retries=DEFAULT_LLM_MAX_RETRIES,
+    )
 
 
-def build_context(chunks: list) -> str:
-    """
-    Build the document context that will be sent to Gemini.
-    """
+def empty_usage() -> dict[str, int]:
+    """Return a zeroed token usage summary."""
+    return {
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "total_tokens": 0,
+    }
 
+
+def extract_token_usage(message: Any) -> dict[str, int]:
+    """Extract normalized token counts from a LangChain AIMessage."""
+    usage = getattr(message, "usage_metadata", None)
+    if not usage:
+        return empty_usage()
+
+    if isinstance(usage, dict):
+        input_tokens = int(usage.get("input_tokens") or 0)
+        output_tokens = int(usage.get("output_tokens") or 0)
+        total_tokens = int(usage.get("total_tokens") or (input_tokens + output_tokens))
+    else:
+        input_tokens = int(getattr(usage, "input_tokens", 0) or 0)
+        output_tokens = int(getattr(usage, "output_tokens", 0) or 0)
+        total_tokens = int(
+            getattr(usage, "total_tokens", 0) or (input_tokens + output_tokens)
+        )
+
+    return {
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "total_tokens": total_tokens,
+    }
+
+
+def merge_token_usage(
+    base: dict[str, int] | None,
+    delta: dict[str, int] | None,
+) -> dict[str, int]:
+    """Accumulate token usage dictionaries across graph steps."""
+    first = base or empty_usage()
+    second = delta or empty_usage()
+    return {
+        "input_tokens": first.get("input_tokens", 0) + second.get("input_tokens", 0),
+        "output_tokens": first.get("output_tokens", 0) + second.get("output_tokens", 0),
+        "total_tokens": first.get("total_tokens", 0) + second.get("total_tokens", 0),
+    }
+
+
+def _extract_chunk_fields(chunk: Any) -> tuple[Any, Any, str]:
+    if isinstance(chunk, Document):
+        return (
+            chunk.metadata.get("chunk_id"),
+            chunk.metadata.get("page_number"),
+            chunk.page_content,
+        )
+    return (
+        getattr(chunk, "id", None),
+        getattr(chunk, "page_number", None),
+        getattr(chunk, "content", ""),
+    )
+
+
+def build_context(chunks: list[Any]) -> str:
+    """Build formatted PDF context from LangChain Documents or DocumentChunk rows."""
     if not chunks:
         return ""
 
     context_parts = []
-
     for chunk in chunks:
+        chunk_id, page_number, content = _extract_chunk_fields(chunk)
         context_parts.append(
-            f"""
-[Chunk ID: {chunk.id} | Page {chunk.page_number}]
-
-{chunk.content}
-"""
+            f"[Chunk ID: {chunk_id} | Page {page_number}]\n\n{content}"
         )
 
-    return "\n".join(context_parts)
+    return "\n\n".join(context_parts)
 
 
-def ask_llm(
-    question: str,
-    chunks: list | None = None,
-) -> dict:
-    """
-    Generate an answer using Gemini.
+def build_references(chunks: list[Any]) -> list[dict]:
+    """Build deduplicated source references from retrieved chunks."""
+    references: list[dict] = []
+    seen_chunk_ids: set[Any] = set()
 
-    The LLM receives only the retrieved PDF chunks.
+    for chunk in chunks:
+        chunk_id, page_number, content = _extract_chunk_fields(chunk)
+        if chunk_id is not None and chunk_id in seen_chunk_ids:
+            continue
+        if chunk_id is not None:
+            seen_chunk_ids.add(chunk_id)
 
-    Returns:
-        {
-            "answer": str,
-            "usage": {
-                "input_tokens": int,
-                "output_tokens": int,
-                "total_tokens": int
+        references.append(
+            {
+                "chunk_id": chunk_id,
+                "page_number": page_number,
+                "source_text": content,
             }
-        }
-    """
+        )
 
-    if not question.strip():
-        raise ValueError("Question cannot be empty")
+    return references
 
-    chunks = chunks or []
 
-    # No retrieved information
-    if not chunks:
-        return {
-            "answer": (
-                "I couldn't find that information "
-                "in the uploaded document."
-            ),
-            "usage": {
-                "input_tokens": 0,
-                "output_tokens": 0,
-                "total_tokens": 0,
-            },
-        }
+def coerce_message_text(response: Any) -> str:
+    """Safely extract plain text from a LangChain message or raw response."""
+    content = getattr(response, "content", response)
+    if content is None:
+        return ""
+    if isinstance(content, list):
+        parts = []
+        for item in content:
+            if isinstance(item, dict) and "text" in item:
+                parts.append(str(item["text"]))
+            elif item is not None:
+                parts.append(str(item))
+        return "".join(parts).strip()
+    return str(content).strip()
 
-    context = build_context(chunks)
 
-    prompt = f"""
-{SYSTEM_INSTRUCTION}
-
-====================
+_RAG_PROMPT = ChatPromptTemplate.from_messages(
+    [
+        ("system", SYSTEM_INSTRUCTION),
+        MessagesPlaceholder(variable_name="chat_history"),
+        (
+            "human",
+            """====================
 PDF CONTEXT
 ====================
 
@@ -121,85 +177,70 @@ USER QUESTION
 
 ====================
 ANSWER
-====================
-"""
-
-    for attempt in range(3):
-        try:
-            response = client.models.generate_content(
-                model=MODEL_NAME,
-                contents=prompt,
-            )
-
-            usage_metadata = getattr(
-                response,
-                "usage_metadata",
-                None,
-            )
-
-            input_tokens = 0
-            output_tokens = 0
-            total_tokens = 0
-
-            if usage_metadata:
-                input_tokens = (
-                    getattr(
-                        usage_metadata,
-                        "prompt_token_count",
-                        0,
-                    )
-                    or 0
-                )
-
-                output_tokens = (
-                    getattr(
-                        usage_metadata,
-                        "candidates_token_count",
-                        0,
-                    )
-                    or 0
-                )
-
-                total_tokens = (
-                    getattr(
-                        usage_metadata,
-                        "total_token_count",
-                        0,
-                    )
-                    or 0
-                )
-
-            return {
-                "answer": response.text,
-                "usage": {
-                    "input_tokens": input_tokens,
-                    "output_tokens": output_tokens,
-                    "total_tokens": total_tokens,
-                },
-            }
-
-        except ServerError:
-            if attempt == 2:
-                raise
-
-            time.sleep(2)
+====================""",
+        ),
+    ]
+)
 
 
-def build_references(chunks: list) -> list[dict]:
+def generate_grounded_answer(
+    question: str,
+    chunks: list[Any],
+    chat_history: list[BaseMessage] | None = None,
+    llm: BaseChatModel | None = None,
+) -> dict:
+    """Generate a grounded answer using a LangChain prompt and ChatGoogleGenerativeAI."""
+    if not question or not question.strip():
+        raise ValueError("Question cannot be empty")
+
+    if not chunks:
+        return {
+            "answer": NOT_FOUND_MESSAGE,
+            "usage": empty_usage(),
+        }
+
+    model = llm or get_chat_model()
+    chain = _RAG_PROMPT | model
+    response = chain.invoke(
+        {
+            "context": build_context(chunks),
+            "chat_history": chat_history or [],
+            "question": question,
+        }
+    )
+
+    return {
+        "answer": coerce_message_text(response) or NOT_FOUND_MESSAGE,
+        "usage": extract_token_usage(response),
+    }
+
+
+def ask_llm(
+    question: str,
+    chunks: list[Any] | None = None,
+    chat_history: list[BaseMessage] | None = None,
+    llm: BaseChatModel | None = None,
+) -> dict:
     """
-    Build references from the chunks actually used
-    to generate the answer.
+    Generate an answer using LangChain + Gemini.
+
+    - When chunks is None, runs a direct LLM completion (used by /api/test-llm).
+    - When chunks is provided, generates an answer strictly grounded in those chunks.
     """
+    if not question or not question.strip():
+        raise ValueError("Question cannot be empty")
 
-    references = []
+    if chunks is None:
+        model = llm or get_chat_model()
+        response = model.invoke([HumanMessage(content=question)])
+        return {
+            "answer": coerce_message_text(response),
+            "usage": extract_token_usage(response),
+        }
 
-    for chunk in chunks:
-        references.append(
-            {
-                "chunk_id": chunk.id,
-                "page_number": chunk.page_number,
-                "source_text": chunk.content,
-            }
-        )
-
-    return references
+    return generate_grounded_answer(
+        question=question,
+        chunks=chunks,
+        chat_history=chat_history,
+        llm=llm,
+    )

@@ -1,56 +1,86 @@
 import os
+from functools import lru_cache
 
 from dotenv import load_dotenv
-from google import genai
+from langchain_google_genai import GoogleGenerativeAIEmbeddings
+
+from app.constants import DEFAULT_EMBEDDING_MODEL, EMBEDDING_DIMENSION
+from app.enums import EmbeddingTaskType
 
 load_dotenv()
 
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
-
-if not GEMINI_API_KEY:
-    raise RuntimeError("GEMINI_API_KEY is not configured")
-
-client = genai.Client(api_key=GEMINI_API_KEY)
-
-EMBEDDING_MODEL = "gemini-embedding-001"
-EMBEDDING_DIMENSION = 768
+EMBEDDING_MODEL = os.getenv("GEMINI_EMBEDDING_MODEL", DEFAULT_EMBEDDING_MODEL)
 
 
-def generate_embedding(text: str) -> list[float]:
-    """Generate a 768-dimensional embedding vector."""
+def _get_api_key() -> str:
+    api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+    if not api_key:
+        raise RuntimeError("GEMINI_API_KEY is not configured")
+    return api_key
 
+
+@lru_cache(maxsize=4)
+def get_embeddings_model(
+    task_type: EmbeddingTaskType | str | None = None,
+) -> GoogleGenerativeAIEmbeddings:
+    """Return a cached LangChain GoogleGenerativeAIEmbeddings instance."""
+    resolved_task = (
+        task_type.value if isinstance(task_type, EmbeddingTaskType) else task_type
+    )
+    return GoogleGenerativeAIEmbeddings(
+        model=EMBEDDING_MODEL,
+        api_key=_get_api_key(),
+        output_dimensionality=EMBEDDING_DIMENSION,
+        task_type=resolved_task,
+    )
+
+
+def _validate_dimension(embedding: list[float]) -> list[float]:
+    if len(embedding) != EMBEDDING_DIMENSION:
+        raise RuntimeError(
+            f"Expected {EMBEDDING_DIMENSION} dimensions, got {len(embedding)}"
+        )
+    return embedding
+
+
+def generate_embedding(
+    text: str,
+    task_type: EmbeddingTaskType | str = EmbeddingTaskType.RETRIEVAL_QUERY,
+) -> list[float]:
+    """Generate a 768-dimensional embedding vector using LangChain."""
     if not text or not text.strip():
         raise ValueError("Cannot generate embedding for empty text")
 
-    response = client.models.embed_content(
-        model=EMBEDDING_MODEL,
-        contents=text,
-        config={
-            "output_dimensionality": EMBEDDING_DIMENSION,
-        },
+    embeddings_model = get_embeddings_model(task_type=task_type)
+    embedding = embeddings_model.embed_query(
+        text,
+        output_dimensionality=EMBEDDING_DIMENSION,
     )
-    
-
-    if not response.embeddings:
+    if not embedding:
         raise RuntimeError("Gemini returned no embeddings")
 
-    embedding = response.embeddings[0].values
-
-    if len(embedding) != EMBEDDING_DIMENSION:
-        raise RuntimeError(
-            f"Expected {EMBEDDING_DIMENSION} dimensions, "
-            f"got {len(embedding)}"
-        )
-
-    return embedding
+    return _validate_dimension(embedding)
 
 
 def generate_embeddings(
     texts: list[str],
+    task_type: EmbeddingTaskType | str = EmbeddingTaskType.RETRIEVAL_DOCUMENT,
 ) -> list[list[float]]:
-    """Generate embeddings for multiple pieces of text."""
-
+    """Batch-generate 768-dimensional embeddings using LangChain."""
     if not texts:
         return []
 
-    return [generate_embedding(text) for text in texts]
+    if any(not text or not text.strip() for text in texts):
+        raise ValueError("Cannot generate embedding for empty text")
+
+    embeddings_model = get_embeddings_model(task_type=task_type)
+    vectors = embeddings_model.embed_documents(
+        texts,
+        output_dimensionality=EMBEDDING_DIMENSION,
+    )
+    if len(vectors) != len(texts):
+        raise RuntimeError(
+            f"Expected {len(texts)} embeddings, got {len(vectors)}"
+        )
+
+    return [_validate_dimension(vec) for vec in vectors]

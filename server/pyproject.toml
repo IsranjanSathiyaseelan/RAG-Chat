@@ -7,6 +7,11 @@ requires-python = ">=3.14"
 dependencies = [
     "fastapi>=0.141.1",
     "google-genai>=2.23.0",
+    "langchain>=1.5.2",
+    "langchain-core>=1.9.2",
+    "langchain-google-genai>=4.5.4",
+    "langchain-text-splitters>=1.2.0",
+    "langgraph>=1.2.25",
     "pgvector>=0.5.0",
     "psycopg>=3.3.5",
     "pymupdf>=1.28.2",

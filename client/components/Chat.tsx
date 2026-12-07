@@ -1,108 +1,117 @@
 "use client";
 
 import { FormEvent, useEffect, useRef, useState } from "react";
-
 import {
   AlertCircle,
   ArrowUp,
   Bot,
   Loader2,
-  PencilSparkles,
   RefreshCw,
+  Sparkles,
 } from "lucide-react";
 
+import {
+  DEFAULT_TOP_K,
+  MAX_TEXTAREA_HEIGHT_PX,
+  SUGGESTED_QUESTIONS,
+  TOP_K_OPTIONS,
+} from "@/constants";
+import { MessageRole } from "@/enums";
 import { askQuestion, getChatHistory } from "@/lib/api";
-
 import { ChatMessage } from "@/types";
-
 import { useToast } from "@/components/Toast";
 import Message from "./Message";
 
 interface ChatProps {
   documentId: number;
+  filename?: string;
 }
 
-const suggestions = [
-  "What is this document about?",
-  "Summarize the main points.",
-  "What are the key conclusions?",
-  "Explain the most important section.",
-];
+function createMessageId(): string {
+  if (
+    typeof crypto !== "undefined" &&
+    typeof crypto.randomUUID === "function"
+  ) {
+    return crypto.randomUUID();
+  }
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
 
-export default function Chat({ documentId }: ChatProps) {
+export default function Chat({ documentId, filename }: ChatProps) {
   const { toast } = useToast();
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [question, setQuestion] = useState("");
+  const [topK, setTopK] = useState<number>(DEFAULT_TOP_K);
   const [loading, setLoading] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(true);
   const [historyError, setHistoryError] = useState("");
   const [error, setError] = useState("");
+  const [reloadNonce, setReloadNonce] = useState(0);
 
-  const activeDocRef = useRef(documentId);
-  activeDocRef.current = documentId;
-
-  // --------------------------------------------------
-  // Load previous conversations for this document
-  // --------------------------------------------------
-  const loadHistory = async (targetDocId: number) => {
-    setLoadingHistory(true);
-    setHistoryError("");
-    setMessages([]);
-
-    try {
-      const history = await getChatHistory(targetDocId);
-
-      // Prevent race conditions when switching documents quickly
-      if (activeDocRef.current !== targetDocId) {
-        return;
-      }
-
-      const formattedMessages: ChatMessage[] = [];
-      for (const item of history) {
-        formattedMessages.push({
-          id: `user-${item.id}`,
-          role: "user",
-          content: item.question,
-        });
-        formattedMessages.push({
-          id: `assistant-${item.id}`,
-          role: "assistant",
-          content: item.answer,
-        });
-      }
-
-      setMessages(formattedMessages);
-    } catch (err: unknown) {
-      if (activeDocRef.current !== targetDocId) {
-        return;
-      }
-      let msg = "Unable to load previous chats for this document.";
-      if (typeof err === "object" && err !== null && "response" in err) {
-        const errorData = (err as { response?: { data?: { detail?: string } } })
-          .response?.data;
-        if (typeof errorData?.detail === "string") {
-          msg = errorData.detail;
-        }
-      } else if (err instanceof Error) {
-        msg = err.message;
-      }
-      setHistoryError(msg);
-      toast.error(msg);
-    } finally {
-      if (activeDocRef.current === targetDocId) {
-        setLoadingHistory(false);
-      }
-    }
-  };
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
-    loadHistory(documentId);
-  }, [documentId]);
+    let cancelled = false;
 
-  // --------------------------------------------------
-  // Send question
-  // --------------------------------------------------
+    const load = async () => {
+      try {
+        const history = await getChatHistory(documentId);
+        if (cancelled) return;
+
+        const formattedMessages: ChatMessage[] = [];
+        for (const item of history) {
+          formattedMessages.push({
+            id: `user-${item.id}`,
+            role: MessageRole.USER,
+            content: item.question,
+          });
+          formattedMessages.push({
+            id: `assistant-${item.id}`,
+            role: MessageRole.ASSISTANT,
+            content: item.answer,
+          });
+        }
+        setMessages(formattedMessages);
+      } catch (err: unknown) {
+        if (cancelled) return;
+        let msg = "Unable to load previous chats for this document.";
+        if (typeof err === "object" && err !== null && "response" in err) {
+          const errorData = (
+            err as { response?: { data?: { detail?: string } } }
+          ).response?.data;
+          if (typeof errorData?.detail === "string") {
+            msg = errorData.detail;
+          }
+        } else if (err instanceof Error) {
+          msg = err.message;
+        }
+        setHistoryError(msg);
+        toast.error(msg);
+      } finally {
+        if (!cancelled) {
+          setLoadingHistory(false);
+        }
+      }
+    };
+
+    load();
+    return () => {
+      cancelled = true;
+    };
+  }, [documentId, reloadNonce, toast]);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages, loading]);
+
+  const adjustTextareaHeight = (el: HTMLTextAreaElement | null) => {
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, MAX_TEXTAREA_HEIGHT_PX)}px`;
+  };
+
   const sendQuestion = async (text?: string) => {
     const finalQuestion = (text ?? question).trim();
 
@@ -117,27 +126,30 @@ export default function Chat({ documentId }: ChatProps) {
 
     setError("");
 
+    const userMessageId = createMessageId();
     const userMessage: ChatMessage = {
-      id: crypto.randomUUID(),
-      role: "user",
+      id: userMessageId,
+      role: MessageRole.USER,
       content: finalQuestion,
     };
 
     setMessages((previous) => [...previous, userMessage]);
     setQuestion("");
+    if (textareaRef.current) {
+      textareaRef.current.style.height = "auto";
+    }
     setLoading(true);
-    toast.info("Question submitted...");
 
     try {
       const response = await askQuestion({
         document_id: documentId,
         question: finalQuestion,
-        top_k: 5,
+        top_k: topK,
       });
 
       const assistantMessage: ChatMessage = {
-        id: crypto.randomUUID(),
-        role: "assistant",
+        id: createMessageId(),
+        role: MessageRole.ASSISTANT,
         content: response.answer,
         references: response.references,
         usage: response.usage,
@@ -145,6 +157,12 @@ export default function Chat({ documentId }: ChatProps) {
 
       setMessages((previous) => [...previous, assistantMessage]);
     } catch (err: unknown) {
+      // Remove unsaved optimistic user turn and restore text for easy retry
+      setMessages((previous) =>
+        previous.filter((item) => item.id !== userMessageId),
+      );
+      setQuestion((current) => current || finalQuestion);
+
       let message = "Something went wrong while generating the answer.";
       if (typeof err === "object" && err !== null && "response" in err) {
         const errorData = (err as { response?: { data?: { detail?: string } } })
@@ -169,24 +187,22 @@ export default function Chat({ documentId }: ChatProps) {
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 flex-1 flex-col bg-zinc-50/60">
       <div className="flex-1 overflow-y-auto px-4 py-6 sm:px-8">
         <div className="mx-auto w-full max-w-4xl">
           {loadingHistory ? (
-            /* Loading previous chats */
             <div className="flex min-h-[50vh] flex-col items-center justify-center text-center">
-              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-zinc-100 text-zinc-800">
-                <Loader2 size={24} className="animate-spin" />
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-zinc-200 bg-white text-indigo-600 shadow-xs">
+                <Loader2 size={22} className="animate-spin" />
               </div>
               <p className="mt-4 text-sm font-semibold text-zinc-800">
-                Loading previous conversations...
+                Loading conversation...
               </p>
               <p className="mt-1 text-xs text-zinc-400">
                 Retrieving message history for this document
               </p>
             </div>
           ) : historyError ? (
-            /* History Error state */
             <div className="flex min-h-[50vh] flex-col items-center justify-center text-center">
               <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-red-100 text-red-600">
                 <AlertCircle size={24} />
@@ -194,94 +210,97 @@ export default function Chat({ documentId }: ChatProps) {
               <p className="mt-4 text-sm font-semibold text-zinc-800">
                 Failed to load conversation history
               </p>
-              <p className="mt-1 text-xs text-zinc-500 max-w-sm">
+              <p className="mt-1 max-w-sm text-xs text-zinc-500">
                 {historyError}
               </p>
               <button
                 type="button"
-                onClick={() => loadHistory(documentId)}
-                className="mt-4 inline-flex items-center gap-2 rounded-xl border border-zinc-200 bg-white px-4 py-2 text-xs font-semibold text-zinc-700 shadow-sm transition hover:bg-zinc-50"
+                onClick={() => {
+                  setHistoryError("");
+                  setLoadingHistory(true);
+                  setReloadNonce((n) => n + 1);
+                }}
+                className="mt-4 inline-flex items-center gap-2 rounded-xl border border-zinc-200 bg-white px-4 py-2 text-xs font-semibold text-zinc-700 shadow-xs transition hover:bg-zinc-50"
               >
                 <RefreshCw size={14} />
                 Retry
               </button>
             </div>
           ) : messages.length === 0 ? (
-            /* Empty chat state */
             <div className="flex min-h-[55vh] items-center justify-center">
               <div className="w-full max-w-2xl text-center">
-                <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-zinc-100">
-                  <Bot size={28} className="text-zinc-800" />
+                <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-zinc-200/80 bg-white shadow-xs">
+                  <Bot size={26} className="text-indigo-600" />
                 </div>
 
-                <h2 className="mt-5 text-xl font-bold tracking-tight text-zinc-900 sm:text-2xl">
-                  No previous conversations for this document.
+                <h2 className="mt-5 text-xl font-semibold tracking-tight text-zinc-900 sm:text-2xl">
+                  Ready to explore{" "}
+                  <span className="text-indigo-600">
+                    {filename || "your document"}
+                  </span>
                 </h2>
 
                 <p className="mx-auto mt-2 max-w-lg text-sm leading-6 text-zinc-500">
-                  Ask a question and I’ll retrieve the most relevant parts of
-                  your document before generating an answer.
+                  Ask anything about this PDF. LangGraph will retrieve relevant
+                  excerpts, verify relevance, and cite exact pages.
                 </p>
 
-                <div className="mt-8 grid gap-3 sm:grid-cols-2">
-                  {suggestions.map((suggestion) => (
+                <div className="mt-7 grid gap-3 sm:grid-cols-2">
+                  {SUGGESTED_QUESTIONS.map((suggestion) => (
                     <button
                       key={suggestion}
                       type="button"
                       onClick={() => sendQuestion(suggestion)}
                       className="
-                        rounded-2xl border
-                        border-zinc-200 bg-white
-                        p-4 text-left text-sm
-                        text-zinc-700
-                        shadow-sm
-                        transition
-                        hover:border-zinc-300
-                        hover:bg-violet-50/50
+                        group rounded-2xl border border-zinc-200/90 bg-white
+                        p-4 text-left text-sm text-zinc-700 shadow-2xs
+                        transition hover:border-indigo-300 hover:bg-indigo-50/40
                       "
                     >
-                      <div className="mb-2 flex items-center gap-2">
-                        <PencilSparkles size={15} className="text-zinc-500" />
-                        <span className="font-medium">Suggested question</span>
+                      <div className="mb-1.5 flex items-center gap-2 text-xs font-medium text-zinc-400 group-hover:text-indigo-600">
+                        <Sparkles size={14} />
+                        <span>Suggested prompt</span>
                       </div>
-                      {suggestion}
+                      <span className="font-medium text-zinc-800">
+                        {suggestion}
+                      </span>
                     </button>
                   ))}
                 </div>
               </div>
             </div>
           ) : (
-            /* Active message list */
             <div className="space-y-6">
               {messages.map((message) => (
                 <Message key={message.id} message={message} />
               ))}
 
               {loading && (
-                <div className="flex gap-3">
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-zinc-100">
-                    <Bot size={18} className="text-zinc-900" />
+                <div className="animate-fade-in-up flex gap-3">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-zinc-200/80 bg-white shadow-2xs">
+                    <Bot size={17} className="text-indigo-600" />
                   </div>
 
-                  <div className="rounded-2xl rounded-bl-md border border-zinc-200 bg-white px-5 py-4 shadow-sm">
+                  <div className="flex items-center gap-3 rounded-2xl rounded-bl-md border border-zinc-200/90 bg-white px-4 py-3.5 shadow-xs">
                     <div className="flex items-center gap-1.5">
-                      <span className="h-2 w-2 animate-pulse-dot rounded-full bg-zinc-900" />
+                      <span className="h-2 w-2 animate-pulse-dot rounded-full bg-indigo-600" />
                       <span
-                        className="h-2 w-2 animate-pulse-dot rounded-full bg-zinc-900"
-                        style={{
-                          animationDelay: "0.2s",
-                        }}
+                        className="h-2 w-2 animate-pulse-dot rounded-full bg-indigo-600"
+                        style={{ animationDelay: "0.2s" }}
                       />
                       <span
-                        className="h-2 w-2 animate-pulse-dot rounded-full bg-zinc-900"
-                        style={{
-                          animationDelay: "0.4s",
-                        }}
+                        className="h-2 w-2 animate-pulse-dot rounded-full bg-indigo-600"
+                        style={{ animationDelay: "0.4s" }}
                       />
                     </div>
+                    <span className="text-xs font-medium text-zinc-400">
+                      Searching document & verifying context...
+                    </span>
                   </div>
                 </div>
               )}
+
+              <div ref={messagesEndRef} />
             </div>
           )}
         </div>
@@ -289,19 +308,33 @@ export default function Chat({ documentId }: ChatProps) {
 
       {error && (
         <div className="mx-auto mb-3 w-full max-w-4xl px-4 sm:px-8">
-          <div className="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600">
-            <AlertCircle size={16} className="shrink-0" />
-            <span>{error}</span>
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-600">
+            <div className="flex items-center gap-2">
+              <AlertCircle size={16} className="shrink-0" />
+              <span>{error}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setError("")}
+              className="text-xs font-medium text-red-500 hover:text-red-700"
+            >
+              Dismiss
+            </button>
           </div>
         </div>
       )}
 
-      <div className="border-t border-zinc-200 bg-white/90 px-4 py-4 backdrop-blur sm:px-8">
+      <div className="border-t border-zinc-200/80 bg-white/95 px-4 py-3.5 backdrop-blur sm:px-8">
         <form onSubmit={handleSubmit} className="mx-auto max-w-4xl">
-          <div className="flex items-end gap-3 rounded-2xl border border-zinc-200 bg-zinc-50 p-2 shadow-sm focus-within:border-zinc-400 focus-within:ring-2 focus-within:ring-violet-100">
+          <div className="flex items-end gap-2.5 rounded-2xl border border-zinc-200 bg-zinc-50/80 p-2 shadow-xs transition focus-within:border-indigo-400 focus-within:bg-white focus-within:ring-2 focus-within:ring-indigo-100">
             <textarea
+              ref={textareaRef}
               value={question}
-              onChange={(event) => setQuestion(event.target.value)}
+              onChange={(event) => {
+                setQuestion(event.target.value);
+                adjustTextareaHeight(event.target);
+                if (error) setError("");
+              }}
               onKeyDown={(event) => {
                 if (event.key === "Enter" && !event.shiftKey) {
                   event.preventDefault();
@@ -313,17 +346,12 @@ export default function Chat({ documentId }: ChatProps) {
               placeholder={
                 loadingHistory
                   ? "Loading chat history..."
-                  : "Ask a question about your document..."
+                  : "Ask a question about your document... (Enter to send, Shift+Enter for new line)"
               }
               className="
-                max-h-32 min-h-12
-                flex-1 resize-none
-                bg-transparent
-                px-3 py-3
-                text-sm text-zinc-900
-                outline-none
-                placeholder:text-zinc-400
-                disabled:opacity-50
+                max-h-36 min-h-11 flex-1 resize-none bg-transparent
+                px-3 py-2.5 text-sm text-zinc-900 outline-none
+                placeholder:text-zinc-400 disabled:opacity-50
               "
             />
 
@@ -332,29 +360,40 @@ export default function Chat({ documentId }: ChatProps) {
               disabled={loading || loadingHistory || !question.trim()}
               aria-label="Send question"
               className="
-                flex h-11 w-11
-                shrink-0 items-center
-                justify-center rounded-xl
-                bg-zinc-600
-                text-white
-                transition
-                hover:bg-zinc-700
-                disabled:cursor-not-allowed
-                disabled:bg-zinc-300
+                flex h-10 w-10 shrink-0 items-center justify-center
+                rounded-xl bg-zinc-900 text-white transition
+                hover:bg-zinc-800 disabled:cursor-not-allowed disabled:bg-zinc-300
               "
             >
               {loading ? (
-                <Loader2 size={18} className="animate-spin" />
+                <Loader2 size={17} className="animate-spin" />
               ) : (
-                <ArrowUp size={19} />
+                <ArrowUp size={18} />
               )}
             </button>
           </div>
 
-          <p className="mt-2 text-center text-[11px] text-zinc-400">
-            AI answers are generated from the retrieved content of your uploaded
-            document.
-          </p>
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-zinc-400">
+            <span>
+              Answers are generated strictly from retrieved PDF excerpts.
+            </span>
+            <label className="inline-flex items-center gap-1.5">
+              <span>Sources:</span>
+              <select
+                value={topK}
+                onChange={(e) => setTopK(Number(e.target.value))}
+                disabled={loading}
+                aria-label="Number of retrieved sources"
+                className="rounded-md border border-zinc-200 bg-white px-1.5 py-0.5 text-[11px] font-medium text-zinc-600 outline-none focus:border-indigo-400"
+              >
+                {TOP_K_OPTIONS.map((option) => (
+                  <option key={option} value={option}>
+                    Top {option}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
         </form>
       </div>
     </div>

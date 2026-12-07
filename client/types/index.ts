@@ -1,3 +1,7 @@
+import { MessageRole, ToastType } from "@/enums";
+
+export { MessageRole, ToastType };
+
 export interface UploadDocumentResponse {
   message: string;
   document_id: number;
@@ -19,7 +23,7 @@ export interface Reference {
 }
 
 export interface TokenUsage {
-  prompt_tokens?: number;
+  input_tokens?: number;
   output_tokens?: number;
   total_tokens?: number;
   [key: string]: unknown;
@@ -33,7 +37,7 @@ export interface ChatResponse {
 
 export interface ChatMessage {
   id: string;
-  role: "user" | "assistant";
+  role: MessageRole | "user" | "assistant";
   content: string;
   references?: Reference[];
   usage?: TokenUsage;
@@ -59,10 +63,8 @@ export interface DeleteDocumentResponse {
   document_id: number;
 }
 
-export type ToastType = "success" | "error" | "warning" | "info";
-
 export interface ToastItem {
   id: string;
   message: string;
   type: ToastType;
-}
+}

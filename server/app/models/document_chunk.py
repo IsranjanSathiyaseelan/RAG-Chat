@@ -2,6 +2,7 @@ from sqlalchemy import ForeignKey, Integer, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from pgvector.sqlalchemy import Vector
 
+from app.constants import EMBEDDING_DIMENSION
 from app.db.database import Base
 
 
@@ -35,7 +36,7 @@ class DocumentChunk(Base):
     )
 
     embedding = mapped_column(
-        Vector(768),
+        Vector(EMBEDDING_DIMENSION),
         nullable=True,
     )
 

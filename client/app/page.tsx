@@ -68,7 +68,7 @@ export default function Home() {
     };
 
     loadDocuments();
-  }, []);
+  }, [toast]);
 
   // --------------------------------------------------
   // Close delete modal on Escape key
@@ -212,7 +212,11 @@ export default function Home() {
         {!document ? (
           <EmptyDocumentState onUploaded={handleUploaded} />
         ) : (
-          <Chat documentId={document.document_id} />
+          <Chat
+            key={document.document_id}
+            documentId={document.document_id}
+            filename={document.filename}
+          />
         )}
       </section>
 
