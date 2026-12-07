@@ -16,7 +16,7 @@ import {
 import { ENDPOINTS } from "./endpoints";
 
 const api = axios.create({
-  baseURL: process.env.NEXT_PUBLIC_API_URL,
+  baseURL: process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000",
 });
 
 export { SERVER_UNAVAILABLE_MESSAGE };
@@ -66,8 +66,9 @@ export async function uploadDocument(
     {
       onUploadProgress: (progressEvent) => {
         if (progressEvent.total && onUploadProgress) {
-          const percentCompleted = Math.round(
-            (progressEvent.loaded * 100) / progressEvent.total
+          const percentCompleted = Math.min(
+            100,
+            Math.floor((progressEvent.loaded * 100) / progressEvent.total),
           );
 
           onUploadProgress(percentCompleted);

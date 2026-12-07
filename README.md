@@ -82,9 +82,9 @@ PostgreSQL + pgvector
 
 Install the following before you start:
 
-- Node.js 18 or newer, and npm
+- Node.js 24 and npm
 - Python 3.14 or newer, and `uv` (recommended) or `pip`
-- PostgreSQL with the pgvector extension enabled
+- PostgreSQL with pgvector installed
 - A Google AI API key with access to the Gemini embedding and generation models
 
 ## Getting Started
@@ -122,17 +122,16 @@ Create your environment file, then edit `.env` using the [Environment Variables]
 cp .env.example .env
 ```
 
-Run the database migrations:
+Create the database referenced by `DATABASE_URL`, then start the development
+server. The API initializes its tables on startup. If the application role
+cannot create extensions, enable `vector` in that database as an administrator
+first.
 
 ```bash
-alembic upgrade head
+uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-Start the development server:
-
-```bash
-uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
-```
+With the pip installation, run the same command without `uv run`.
 
 The API runs at `http://127.0.0.1:8000`, and interactive docs are at `http://127.0.0.1:8000/docs`.
 
@@ -147,14 +146,11 @@ cd client
 Install dependencies:
 
 ```bash
-npm install
+npm ci
 ```
 
-Create your environment file, then edit `.env.local`:
-
-```bash
-cp .env.local.example .env.local
-```
+Create `client/.env.local` if your API runs at a different URL than the default
+shown below.
 
 Start the development server:
 
@@ -170,8 +166,8 @@ The app runs at `http://localhost:3000`.
 
 | Variable | Description | Example |
 | --- | --- | --- |
-| `DATABASE_URL` | PostgreSQL connection string | `postgresql+psycopg://user:pass@localhost:5432/ragchat` |
-| `GEMINI_API_KEY` | Google AI API key | `AIza...` |
+| `DATABASE_URL` | PostgreSQL connection string | See `server/.env.example` |
+| `GEMINI_API_KEY` | Google AI API key | Set in `server/.env` |
 | `UPLOAD_DIR` | Folder where uploaded PDFs are stored | `./uploads` |
 
 ### Frontend (`client/.env.local`)
@@ -179,6 +175,19 @@ The app runs at `http://localhost:3000`.
 | Variable | Description | Default |
 | --- | --- | --- |
 | `NEXT_PUBLIC_API_URL` | Base URL of the backend | `http://127.0.0.1:8000` |
+
+### Containers
+
+For Docker Compose, copy the root `.env.example` to `.env`, fill in the three
+values, and run `docker compose up --build`. Use the same PostgreSQL password
+in `POSTGRES_PASSWORD` and `DATABASE_URL`, with URL encoding in the connection
+string. PostgreSQL uses `POSTGRES_PASSWORD` when initializing a new volume. For
+an existing database, rotate the PostgreSQL role password and update the
+connection string to match.
+
+For Kubernetes, supply a Secret named `ragchat-secrets` in the deployment
+namespace with `POSTGRES_PASSWORD`, `DATABASE_URL`, and `GEMINI_API_KEY`. Use
+`postgres` as the database hostname in the connection string.
 
 ## Project Structure
 

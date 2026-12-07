@@ -10,6 +10,11 @@ out/
 .env.*
 .env.local
 .env.production
+*.pem
+*.key
+*.p12
+*.pfx
+.npm-cache/
 
 # IDE / OS
 .idea/

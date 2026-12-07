@@ -4,6 +4,7 @@ import React, {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -35,11 +36,63 @@ interface ToastContextValue {
 
 const ToastContext = createContext<ToastContextValue | null>(null);
 
+function ToastNotification({
+  item,
+  onDismiss,
+}: {
+  item: ToastItem;
+  onDismiss: (id: string) => void;
+}) {
+  useEffect(() => {
+    const timeoutId = window.setTimeout(
+      () => onDismiss(item.id),
+      TOAST_AUTO_DISMISS_MS,
+    );
+    return () => window.clearTimeout(timeoutId);
+  }, [item.id, onDismiss]);
+
+  let border = "border-zinc-200";
+  let icon = <Info className="h-5 w-5 shrink-0 text-blue-500" />;
+
+  if (item.type === ToastType.SUCCESS) {
+    border = "border-emerald-200";
+    icon = <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-500" />;
+  } else if (item.type === ToastType.ERROR) {
+    border = "border-red-200";
+    icon = <AlertCircle className="h-5 w-5 shrink-0 text-red-500" />;
+  } else if (item.type === ToastType.WARNING) {
+    border = "border-amber-200";
+    icon = <AlertTriangle className="h-5 w-5 shrink-0 text-amber-500" />;
+  }
+
+  return (
+    <div
+      role={item.type === ToastType.ERROR ? "alert" : "status"}
+      className={`
+        pointer-events-auto flex items-start gap-3 rounded-2xl border bg-white p-4
+        text-zinc-800 shadow-lg shadow-zinc-900/5 transition-all duration-300 ${border}
+      `}
+    >
+      {icon}
+      <div className="min-w-0 flex-1 wrap-anywhere text-xs font-medium leading-5">
+        {item.message}
+      </div>
+      <button
+        type="button"
+        onClick={() => onDismiss(item.id)}
+        aria-label="Close notification"
+        className="rounded-lg p-0.5 text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-600"
+      >
+        <X className="h-4 w-4" />
+      </button>
+    </div>
+  );
+}
+
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   // Store recent messages to prevent duplicates
   const recentMessagesRef = useRef<Map<string, number>>(new Map());
-
   const removeToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((item) => item.id !== id));
   }, []);
@@ -50,12 +103,12 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       if (!trimmed) return;
 
       const now = Date.now();
-      const lastShown = recentMessagesRef.current.get(trimmed);
-      // Suppress duplicates within 2.5 seconds
-      if (lastShown && now - lastShown < TOAST_DUPLICATE_WINDOW_MS) {
+      const messageKey = `${type}:${trimmed}`;
+      const lastShown = recentMessagesRef.current.get(messageKey);
+      if (lastShown !== undefined && now - lastShown < TOAST_DUPLICATE_WINDOW_MS) {
         return;
       }
-      recentMessagesRef.current.set(trimmed, now);
+      recentMessagesRef.current.set(messageKey, now);
 
       // Clean up old entries
       for (const [msg, timestamp] of recentMessagesRef.current.entries()) {
@@ -69,11 +122,8 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
 
       setToasts((prev) => [...prev, newToast]);
 
-      setTimeout(() => {
-        removeToast(id);
-      }, TOAST_AUTO_DISMISS_MS);
     },
-    [removeToast],
+    [],
   );
 
   const success = useCallback(
@@ -102,52 +152,11 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     <ToastContext.Provider value={{ showToast, toast }}>
       {children}
       <div
-        className="fixed bottom-5 right-5 z-50 flex max-w-sm flex-col gap-2.5 pointer-events-none"
-        aria-live="polite"
+        className="pointer-events-none fixed inset-x-5 bottom-5 z-50 ml-auto flex max-w-sm flex-col gap-2.5"
       >
-        {toasts.map((t) => {
-          let bgClass = "bg-white border-zinc-200 text-zinc-800";
-          let icon = <Info className="h-5 w-5 text-blue-500 shrink-0" />;
-
-          if (t.type === ToastType.SUCCESS) {
-            bgClass = "bg-white border-emerald-200 text-zinc-800";
-            icon = (
-              <CheckCircle2 className="h-5 w-5 text-emerald-500 shrink-0" />
-            );
-          } else if (t.type === ToastType.ERROR) {
-            bgClass = "bg-white border-red-200 text-zinc-800";
-            icon = <AlertCircle className="h-5 w-5 text-red-500 shrink-0" />;
-          } else if (t.type === ToastType.WARNING) {
-            bgClass = "bg-white border-amber-200 text-zinc-800";
-            icon = (
-              <AlertTriangle className="h-5 w-5 text-amber-500 shrink-0" />
-            );
-          }
-
-          return (
-            <div
-              key={t.id}
-              role={t.type === ToastType.ERROR ? "alert" : "status"}
-              className={`
-                pointer-events-auto flex items-start gap-3 rounded-2xl border p-4 shadow-lg shadow-zinc-900/5
-                transition-all duration-300 ${bgClass}
-              `}
-            >
-              {icon}
-              <div className="flex-1 text-xs font-medium leading-5">
-                {t.message}
-              </div>
-              <button
-                type="button"
-                onClick={() => removeToast(t.id)}
-                aria-label="Close notification"
-                className="text-zinc-400 hover:text-zinc-600 transition p-0.5 rounded-lg hover:bg-zinc-100"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-          );
-        })}
+        {toasts.map((item) => (
+          <ToastNotification key={item.id} item={item} onDismiss={removeToast} />
+        ))}
       </div>
     </ToastContext.Provider>
   );

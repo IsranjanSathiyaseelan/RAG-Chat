@@ -26,7 +26,10 @@ spec:
           env:
             # PostgreSQL connection
             - name: DATABASE_URL
-              value: "postgresql+psycopg://postgres:1234@postgres:5432/RAG"
+              valueFrom:
+                secretKeyRef:
+                  name: ragchat-secrets
+                  key: DATABASE_URL
 
             # Gemini API key from Kubernetes Secret
             - name: GEMINI_API_KEY

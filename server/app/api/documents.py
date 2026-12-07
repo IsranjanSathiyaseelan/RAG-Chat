@@ -1,3 +1,4 @@
+import logging
 import os
 import uuid
 from pathlib import Path
@@ -19,6 +20,8 @@ from app.models.document_chunk import DocumentChunk
 from app.services.chunking import split_pdf_documents
 from app.services.embeddings import generate_embeddings
 from app.services.pdf import extract_documents_from_pdf
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/api/documents",
@@ -50,8 +53,8 @@ def upload_document(
             detail="A valid filename is required.",
         )
 
-    safe_filename = Path(file.filename).name
-    if not safe_filename:
+    safe_filename = Path(file.filename.replace("\\", "/")).name
+    if not safe_filename or len(safe_filename) > 255 or "\x00" in safe_filename:
         raise HTTPException(
             status_code=400,
             detail="A valid filename is required.",
@@ -67,7 +70,7 @@ def upload_document(
             detail="Only PDF files are allowed.",
         )
 
-    file_path = UPLOAD_DIR / f"{uuid.uuid4().hex}_{safe_filename}"
+    file_path = UPLOAD_DIR / f"{uuid.uuid4().hex}.pdf"
 
     try:
         file_size = 0
@@ -134,10 +137,11 @@ def upload_document(
         document = Document(filename=safe_filename)
         db.add(document)
         db.flush()
+        document_id = document.id
 
         for doc, embedding in zip(chunk_docs, embeddings):
             document_chunk = DocumentChunk(
-                document_id=document.id,
+                document_id=document_id,
                 page_number=doc.metadata["page_number"],
                 chunk_index=doc.metadata["chunk_index"],
                 content=doc.page_content,
@@ -146,12 +150,11 @@ def upload_document(
             db.add(document_chunk)
 
         db.commit()
-        db.refresh(document)
 
         return {
             "message": "PDF uploaded successfully.",
-            "document_id": document.id,
-            "filename": document.filename,
+            "document_id": document_id,
+            "filename": safe_filename,
             "pages": len(pages),
             "chunks": len(chunk_docs),
         }
@@ -162,10 +165,11 @@ def upload_document(
 
     except Exception as exc:
         db.rollback()
+        logger.error("PDF processing failed (%s)", type(exc).__name__)
         raise HTTPException(
             status_code=500,
             detail="Unable to process the PDF.",
-        ) from exc
+        ) from None
 
     finally:
         if file_path.exists():
@@ -224,17 +228,8 @@ def delete_document(
         )
 
     try:
-        safe_name = Path(document.filename).name
         db.delete(document)
         db.commit()
-
-        if safe_name:
-            file_path = UPLOAD_DIR / safe_name
-            if file_path.exists():
-                try:
-                    file_path.unlink()
-                except OSError:
-                    pass
 
         return {
             "message": "Document deleted successfully.",
@@ -242,7 +237,8 @@ def delete_document(
         }
     except Exception as exc:
         db.rollback()
+        logger.error("Document deletion failed (%s)", type(exc).__name__)
         raise HTTPException(
             status_code=500,
             detail="Unable to delete the document.",
-        ) from exc
+        ) from None

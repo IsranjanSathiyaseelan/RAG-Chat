@@ -48,6 +48,7 @@ export default function Chat({ documentId, filename }: ChatProps) {
   const [historyError, setHistoryError] = useState("");
   const [error, setError] = useState("");
   const [reloadNonce, setReloadNonce] = useState(0);
+  const canSend = !loading && !loadingHistory && !historyError;
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -120,7 +121,7 @@ export default function Chat({ documentId, filename }: ChatProps) {
       return;
     }
 
-    if (loading || loadingHistory) {
+    if (!canSend) {
       return;
     }
 
@@ -336,12 +337,16 @@ export default function Chat({ documentId, filename }: ChatProps) {
                 if (error) setError("");
               }}
               onKeyDown={(event) => {
-                if (event.key === "Enter" && !event.shiftKey) {
+                if (
+                  event.key === "Enter" &&
+                  !event.shiftKey &&
+                  !event.nativeEvent.isComposing
+                ) {
                   event.preventDefault();
                   sendQuestion();
                 }
               }}
-              disabled={loading || loadingHistory}
+              disabled={!canSend}
               rows={1}
               placeholder={
                 loadingHistory
@@ -357,7 +362,7 @@ export default function Chat({ documentId, filename }: ChatProps) {
 
             <button
               type="submit"
-              disabled={loading || loadingHistory || !question.trim()}
+              disabled={!canSend || !question.trim()}
               aria-label="Send question"
               className="
                 flex h-10 w-10 shrink-0 items-center justify-center

@@ -147,9 +147,9 @@ export default function Home() {
       );
 
       // If deleted document was active, reset to upload / home view
-      if (document?.document_id === documentToDelete.document_id) {
-        setDocument(null);
-      }
+      setDocument((current) =>
+        current?.document_id === documentToDelete.document_id ? null : current,
+      );
 
       toast.success("Document deleted successfully.");
       setDocumentToDelete(null);

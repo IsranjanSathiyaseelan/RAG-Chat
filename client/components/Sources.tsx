@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { ChevronDown, FileText } from "lucide-react";
 import { SOURCE_PREVIEW_CHAR_LIMIT } from "@/constants";
 import { Reference } from "@/types";
@@ -10,8 +10,9 @@ interface SourcesProps {
 }
 
 export default function Sources({ references }: SourcesProps) {
+  const panelId = useId();
   const [isOpen, setIsOpen] = useState(false);
-  const [expandedChunks, setExpandedChunks] = useState<Record<number, boolean>>(
+  const [expandedExcerpts, setExpandedExcerpts] = useState<Record<string, boolean>>(
     {},
   );
 
@@ -20,13 +21,15 @@ export default function Sources({ references }: SourcesProps) {
   }
 
   const uniquePages = Array.from(
-    new Set(references.map((ref) => ref.page_number)),
+    new Set(
+      references.map(({ page_number }) => page_number).filter((page) => page !== null),
+    ),
   ).sort((a, b) => a - b);
 
-  const toggleChunk = (chunkId: number) => {
-    setExpandedChunks((prev) => ({
+  const toggleExcerpt = (excerptKey: string) => {
+    setExpandedExcerpts((prev) => ({
       ...prev,
-      [chunkId]: !prev[chunkId],
+      [excerptKey]: !prev[excerptKey],
     }));
   };
 
@@ -34,8 +37,9 @@ export default function Sources({ references }: SourcesProps) {
     <div className="mt-2.5">
       <button
         type="button"
-        onClick={() => setIsOpen(!isOpen)}
+        onClick={() => setIsOpen((open) => !open)}
         aria-expanded={isOpen}
+        aria-controls={isOpen ? panelId : undefined}
         className="
           inline-flex items-center gap-2 rounded-xl border border-zinc-200
           bg-white px-3 py-1.5 text-xs font-medium text-zinc-600
@@ -60,15 +64,17 @@ export default function Sources({ references }: SourcesProps) {
       </button>
 
       {isOpen && (
-        <div className="animate-fade-in-up mt-2 space-y-2 rounded-2xl border border-zinc-200/90 bg-white p-3 shadow-xs">
+        <div id={panelId} className="animate-fade-in-up mt-2 space-y-2 rounded-2xl border border-zinc-200/90 bg-white p-3 shadow-xs">
           {references.map((reference, index) => {
-            const isLong =
-              reference.source_text.length > SOURCE_PREVIEW_CHAR_LIMIT;
-            const isExpanded = Boolean(expandedChunks[reference.chunk_id]);
+            const excerptKey = `${reference.chunk_id}-${index}`;
+            const excerptId = `${panelId}-excerpt-${index}`;
+            const text = reference.source_text;
+            const isLong = text.length > SOURCE_PREVIEW_CHAR_LIMIT;
+            const isExpanded = Boolean(expandedExcerpts[excerptKey]);
 
             return (
               <div
-                key={`${reference.chunk_id}-${index}`}
+                key={excerptKey}
                 className="rounded-xl border border-zinc-100 bg-zinc-50/80 p-3 text-xs"
               >
                 <div className="flex items-center justify-between gap-2">
@@ -76,22 +82,27 @@ export default function Sources({ references }: SourcesProps) {
                     Source {index + 1}
                   </span>
                   <span className="rounded-md bg-white px-2 py-0.5 text-[11px] font-medium text-zinc-500 ring-1 ring-zinc-200/70">
-                    Page {reference.page_number}
+                    {reference.page_number === null
+                      ? "Page unavailable"
+                      : `Page ${reference.page_number}`}
                   </span>
                 </div>
 
                 <p
-                  className={`mt-1.5 whitespace-pre-wrap leading-relaxed text-zinc-600 ${
-                    !isExpanded && isLong ? "line-clamp-3" : ""
-                  }`}
+                  id={excerptId}
+                  className="mt-1.5 wrap-anywhere whitespace-pre-wrap leading-relaxed text-zinc-600"
                 >
-                  {reference.source_text}
+                  {isLong && !isExpanded
+                    ? `${text.slice(0, SOURCE_PREVIEW_CHAR_LIMIT).trimEnd()}…`
+                    : text}
                 </p>
 
                 {isLong && (
                   <button
                     type="button"
-                    onClick={() => toggleChunk(reference.chunk_id)}
+                    onClick={() => toggleExcerpt(excerptKey)}
+                    aria-expanded={isExpanded}
+                    aria-controls={excerptId}
                     className="mt-1.5 text-[11px] font-medium text-indigo-600 hover:text-indigo-700"
                   >
                     {isExpanded ? "Show less" : "Read full excerpt"}

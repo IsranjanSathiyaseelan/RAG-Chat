@@ -21,8 +21,7 @@ from pydantic import ConfigDict
 from sqlalchemy.orm import Session
 from starlette.datastructures import Headers
 
-os.environ.setdefault("DATABASE_URL", "postgresql+psycopg://postgres:1234@localhost:5432/RAG")
-os.environ.setdefault("GEMINI_API_KEY", "test-api-key")
+os.environ.setdefault("DATABASE_URL", "sqlite://")
 
 from app.api.chat import chat as chat_route
 from app.api.chat import get_chat_history as get_chat_history_route
@@ -450,15 +449,15 @@ class TestFastAPIRoutes(unittest.TestCase):
         history = get_chat_history_route(4, db=fake_db)
         self.assertEqual(len(history), 1)
         self.assertEqual(history[0]["question"], "Q1")
+        self.assertEqual(history[0]["created_at"], "2026-01-01T12:00:00+00:00")
 
     def test_upload_pdf_pipeline(self):
         fake_db = MagicMock()
 
-        def _refresh(obj):
-            obj.id = 123
+        def assign_document_id():
+            fake_db.add.call_args.args[0].id = 123
 
-        fake_db.flush.side_effect = lambda: None
-        fake_db.refresh.side_effect = _refresh
+        fake_db.flush.side_effect = assign_document_id
 
         doc = pymupdf.open()
         page = doc.new_page()
@@ -479,6 +478,7 @@ class TestFastAPIRoutes(unittest.TestCase):
             payload = upload_document_route(file=upload, db=fake_db)
 
         self.assertEqual(payload["filename"], "test.pdf")
+        self.assertEqual(payload["document_id"], 123)
         self.assertEqual(payload["pages"], 1)
         self.assertEqual(payload["chunks"], 1)
 
@@ -495,8 +495,11 @@ class TestFastAPIRoutes(unittest.TestCase):
 
     def test_upload_accepts_octet_stream_for_valid_pdf(self):
         fake_db = MagicMock()
-        fake_db.flush.side_effect = lambda: None
-        fake_db.refresh.side_effect = lambda obj: setattr(obj, "id", 55)
+
+        def assign_document_id():
+            fake_db.add.call_args.args[0].id = 55
+
+        fake_db.flush.side_effect = assign_document_id
 
         doc = pymupdf.open()
         page = doc.new_page()
@@ -539,6 +542,14 @@ class TestFastAPIRoutes(unittest.TestCase):
             test_llm(LLMRequest(question="   "))
         self.assertEqual(ctx.exception.status_code, 400)
         self.assertEqual(coerce_message_text(MagicMock(content=None)), "")
+
+    def test_test_llm_returns_answer_and_usage(self):
+        result = {
+            "answer": "Example answer",
+            "usage": {"input_tokens": 3, "output_tokens": 2, "total_tokens": 5},
+        }
+        with patch("app.main.ask_llm", return_value=result):
+            self.assertEqual(test_llm(LLMRequest(question="Example question")), result)
 
 
 if __name__ == "__main__":

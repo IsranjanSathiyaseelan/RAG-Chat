@@ -30,44 +30,43 @@ interface PdfUploadProps {
 export default function PdfUpload({ onUploaded }: PdfUploadProps) {
   const { toast } = useToast();
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const uploadInProgress = useRef(false);
 
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [dragActive, setDragActive] = useState(false);
   const [status, setStatus] = useState<UploadStatus>(UploadStatus.IDLE);
   const [uploadPercent, setUploadPercent] = useState(0);
   const [error, setError] = useState("");
+  const isBusy =
+    status === UploadStatus.UPLOADING || status === UploadStatus.PROCESSING;
 
-  const validateFile = (file: File): boolean => {
-    setError("");
-
+  const validateFile = (file: File): string => {
     const isPdf =
       file.type === PDF_MIME_TYPE ||
-      file.name.toLowerCase().endsWith(PDF_EXTENSION);
+      (["", "application/x-pdf", "application/octet-stream"].includes(file.type) &&
+        file.name.toLowerCase().endsWith(PDF_EXTENSION));
     if (!isPdf) {
-      const msg = "Only PDF files are allowed.";
-      setError(msg);
-      toast.error(msg);
-      return false;
+      return "Only PDF files are allowed.";
     }
-
+    if (file.size === 0) {
+      return "The PDF file is empty.";
+    }
     if (file.size > MAX_FILE_SIZE_BYTES) {
-      const msg = `PDF file must be smaller than ${MAX_FILE_SIZE_MB} MB.`;
-      setError(msg);
-      toast.error(msg);
-      return false;
+      return `PDF file must be ${MAX_FILE_SIZE_MB} MB or smaller.`;
     }
 
-    return true;
+    return "";
   };
 
   const handleFile = (file: File) => {
-    if (!validateFile(file)) {
-      return;
-    }
-    setSelectedFile(file);
+    if (uploadInProgress.current) return;
+
+    const validationError = validateFile(file);
+    setSelectedFile(validationError ? null : file);
     setStatus(UploadStatus.IDLE);
     setUploadPercent(0);
-    setError("");
+    setError(validationError);
+    if (validationError) toast.error(validationError);
   };
 
   const handleInputChange = (event: ChangeEvent<HTMLInputElement>) => {
@@ -80,7 +79,7 @@ export default function PdfUpload({ onUploaded }: PdfUploadProps) {
 
   const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
-    if (status === UploadStatus.UPLOADING || status === UploadStatus.PROCESSING) {
+    if (isBusy || !event.dataTransfer.types.includes("Files")) {
       return;
     }
     setDragActive(true);
@@ -88,16 +87,16 @@ export default function PdfUpload({ onUploaded }: PdfUploadProps) {
 
   const handleDragLeave = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
+    if (
+      event.relatedTarget instanceof Node &&
+      event.currentTarget.contains(event.relatedTarget)
+    ) return;
     setDragActive(false);
   };
 
   const handleDrop = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
     setDragActive(false);
-    if (status === UploadStatus.UPLOADING || status === UploadStatus.PROCESSING) {
-      return;
-    }
-
     const file = event.dataTransfer.files?.[0];
     if (file) {
       handleFile(file);
@@ -105,7 +104,7 @@ export default function PdfUpload({ onUploaded }: PdfUploadProps) {
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (isBusy) return;
+    if (uploadInProgress.current) return;
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
       inputRef.current?.click();
@@ -113,39 +112,23 @@ export default function PdfUpload({ onUploaded }: PdfUploadProps) {
   };
 
   const handleUpload = async () => {
-    if (
-      !selectedFile ||
-      status === UploadStatus.UPLOADING ||
-      status === UploadStatus.PROCESSING
-    ) {
-      return;
-    }
+    if (!selectedFile || uploadInProgress.current) return;
 
-    let uploadStage: UploadStatus.UPLOADING | UploadStatus.PROCESSING =
-      UploadStatus.UPLOADING;
+    uploadInProgress.current = true;
+    let progress = 0;
     setStatus(UploadStatus.UPLOADING);
     setUploadPercent(0);
     setError("");
 
+    let result: UploadDocumentResponse;
     try {
-      const result = await uploadDocument(selectedFile, (percent) => {
+      result = await uploadDocument(selectedFile, (percent) => {
+        progress = percent;
         setUploadPercent(percent);
-        if (percent >= 100) {
-          uploadStage = UploadStatus.PROCESSING;
+        if (percent === 100) {
           setStatus(UploadStatus.PROCESSING);
         }
       });
-
-      setStatus(UploadStatus.SUCCESS);
-      toast.success(`Processed "${result.filename}" (${result.chunks} chunks).`);
-      onUploaded(result);
-      setSelectedFile(null);
-      setStatus(UploadStatus.IDLE);
-      setUploadPercent(0);
-
-      if (inputRef.current) {
-        inputRef.current.value = "";
-      }
     } catch (err: unknown) {
       let message = "Unable to process the PDF. Please try again.";
 
@@ -160,19 +143,26 @@ export default function PdfUpload({ onUploaded }: PdfUploadProps) {
       }
 
       setError(message);
-      if (uploadStage === UploadStatus.UPLOADING) {
+      if (progress < 100) {
         toast.error(`PDF upload failure: ${message}`);
       } else {
         toast.error(`PDF processing failure: ${message}`);
       }
       setStatus(UploadStatus.ERROR);
+      return;
+    } finally {
+      uploadInProgress.current = false;
     }
+
+    setSelectedFile(null);
+    setStatus(UploadStatus.IDLE);
+    setUploadPercent(0);
+    toast.success(`Processed "${result.filename}" (${result.chunks} chunks).`);
+    onUploaded(result);
   };
 
   const removeFile = () => {
-    if (status === UploadStatus.UPLOADING || status === UploadStatus.PROCESSING) {
-      return;
-    }
+    if (uploadInProgress.current) return;
     setSelectedFile(null);
     setStatus(UploadStatus.IDLE);
     setUploadPercent(0);
@@ -183,11 +173,17 @@ export default function PdfUpload({ onUploaded }: PdfUploadProps) {
     }
   };
 
-  const isBusy =
-    status === UploadStatus.UPLOADING || status === UploadStatus.PROCESSING;
-
   return (
     <div className="w-full">
+      <input
+        ref={inputRef}
+        type="file"
+        accept="application/pdf,.pdf"
+        disabled={isBusy}
+        onChange={handleInputChange}
+        className="hidden"
+        aria-label="Upload PDF file"
+      />
       <div
         role="button"
         tabIndex={isBusy ? -1 : 0}
@@ -197,7 +193,7 @@ export default function PdfUpload({ onUploaded }: PdfUploadProps) {
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
         onClick={() => {
-          if (!isBusy) {
+          if (!uploadInProgress.current) {
             inputRef.current?.click();
           }
         }}
@@ -213,16 +209,6 @@ export default function PdfUpload({ onUploaded }: PdfUploadProps) {
           }
         `}
       >
-        <input
-          ref={inputRef}
-          type="file"
-          accept="application/pdf,.pdf"
-          disabled={isBusy}
-          onChange={handleInputChange}
-          className="hidden"
-          aria-label="Upload PDF file"
-        />
-
         <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600 transition-transform duration-200 group-hover:scale-105">
           <UploadCloud size={28} />
         </div>
@@ -288,10 +274,15 @@ export default function PdfUpload({ onUploaded }: PdfUploadProps) {
                       {uploadPercent}%
                     </span>
                   </div>
-                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-indigo-100">
+                  <div
+                    role="progressbar"
+                    aria-label="PDF upload progress"
+                    aria-valuenow={uploadPercent}
+                    className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-indigo-100"
+                  >
                     <div
                       className="h-full rounded-full bg-indigo-600 transition-all duration-200"
-                      style={{ width: `${Math.max(uploadPercent, 8)}%` }}
+                      style={{ width: `${uploadPercent}%` }}
                     />
                   </div>
                 </div>

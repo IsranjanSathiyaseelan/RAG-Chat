@@ -17,8 +17,8 @@ export interface ChatRequest {
 }
 
 export interface Reference {
-  chunk_id: number;
-  page_number: number;
+  chunk_id: number | null;
+  page_number: number | null;
   source_text: string;
 }
 

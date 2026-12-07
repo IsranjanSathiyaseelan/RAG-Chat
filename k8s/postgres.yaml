@@ -33,7 +33,10 @@ spec:
             - name: POSTGRES_USER
               value: postgres
             - name: POSTGRES_PASSWORD
-              value: "1234"
+              valueFrom:
+                secretKeyRef:
+                  name: ragchat-secrets
+                  key: POSTGRES_PASSWORD
             - name: POSTGRES_DB
               value: RAG
           volumeMounts:

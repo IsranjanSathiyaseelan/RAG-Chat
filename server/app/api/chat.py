@@ -1,3 +1,6 @@
+import logging
+from datetime import timezone
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
@@ -6,6 +9,8 @@ from app.models.chat import ChatMessage
 from app.models.document_chunk import DocumentChunk
 from app.schemas.chat import ChatRequest, ChatResponse
 from app.services.rag_graph import run_rag_chat
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/api/chat",
@@ -61,7 +66,7 @@ def chat(
             db.commit()
         except Exception as db_err:
             db.rollback()
-            print(f"Failed to persist chat message: {db_err}")
+            logger.error("Failed to persist chat message (%s)", type(db_err).__name__)
 
         return {
             "answer": result["answer"],
@@ -73,12 +78,12 @@ def chat(
         raise
 
     except Exception as exc:
-        print(f"Chat error: {exc}")
+        logger.error("Chat failed (%s)", type(exc).__name__)
 
         raise HTTPException(
             status_code=500,
             detail="Unable to generate an answer at this time.",
-        ) from exc
+        ) from None
 
 
 @router.get("/{document_id}")
@@ -102,7 +107,10 @@ def get_chat_history(
             "document_id": message.document_id,
             "question": message.question,
             "answer": message.answer,
-            "created_at": message.created_at.isoformat() if message.created_at else None,
+            "created_at": (
+                message.created_at.replace(tzinfo=timezone.utc).isoformat()
+                if message.created_at else None
+            ),
         }
         for message in messages
     ]

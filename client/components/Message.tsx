@@ -1,11 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Bot, Check, Copy, User } from "lucide-react";
 import { COPY_FEEDBACK_DURATION_MS } from "@/constants";
 import { MessageRole } from "@/enums";
 import { ChatMessage } from "@/types";
 import Sources from "./Sources";
+import { useToast } from "./Toast";
 
 interface MessageProps {
   message: ChatMessage;
@@ -13,15 +14,27 @@ interface MessageProps {
 
 export default function Message({ message }: MessageProps) {
   const isUser = message.role === MessageRole.USER;
-  const [copied, setCopied] = useState(false);
+  const { toast } = useToast();
+  const [copiedAt, setCopiedAt] = useState<number | null>(null);
+  const copied = copiedAt !== null;
+
+  useEffect(() => {
+    if (copiedAt === null) return;
+
+    const timeoutId = window.setTimeout(
+      () => setCopiedAt(null),
+      COPY_FEEDBACK_DURATION_MS,
+    );
+    return () => window.clearTimeout(timeoutId);
+  }, [copiedAt]);
 
   const handleCopy = async () => {
     try {
       await navigator.clipboard.writeText(message.content);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), COPY_FEEDBACK_DURATION_MS);
+      setCopiedAt(performance.now());
     } catch {
-      // Clipboard API unavailable
+      setCopiedAt(null);
+      toast.error("Unable to copy the answer.");
     }
   };
 
@@ -51,7 +64,7 @@ export default function Message({ message }: MessageProps) {
         </div>
       )}
 
-      <div className={`max-w-[85%] sm:max-w-[80%] ${isUser ? "items-end" : ""}`}>
+      <div className="min-w-0 max-w-[85%] sm:max-w-[80%]">
         <div
           className={`
             rounded-2xl px-4 py-3
@@ -62,7 +75,7 @@ export default function Message({ message }: MessageProps) {
             }
           `}
         >
-          <p className="whitespace-pre-wrap text-sm leading-6">
+          <p className="wrap-anywhere whitespace-pre-wrap text-sm leading-6">
             {message.content}
           </p>
         </div>
@@ -72,7 +85,7 @@ export default function Message({ message }: MessageProps) {
             <button
               type="button"
               onClick={handleCopy}
-              aria-label="Copy answer"
+              aria-label={copied ? "Answer copied" : "Copy answer"}
               className="
                 inline-flex items-center gap-1 rounded-lg px-2 py-1
                 text-[11px] font-medium text-zinc-400

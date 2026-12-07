@@ -18,6 +18,11 @@ env/
 # Environment files — secrets must not go into the image
 .env
 .env.*
+*.pem
+*.key
+*.p12
+*.pfx
+.uv-cache/
 
 # IDE / OS
 .idea/
