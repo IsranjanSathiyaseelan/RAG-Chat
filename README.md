@@ -1,18 +1,14 @@
 # RAG-Chat
 
+![Next.js 16](https://img.shields.io/badge/Next.js%2016-000000?style=flat-square&logo=nextdotjs&logoColor=white) ![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white) ![Google Gemini](https://img.shields.io/badge/Google%20Gemini-8E75B2?style=flat-square&logo=googlegemini&logoColor=white) ![PostgreSQL + pgvector](https://img.shields.io/badge/PostgreSQL%20%2B%20pgvector-4169E1?style=flat-square&logo=postgresql&logoColor=white)
+
 A full-stack Retrieval-Augmented Generation (RAG) app. Upload a PDF, then ask questions about it in plain language. Answers are generated with Google Gemini, using document text retrieved from PostgreSQL with pgvector. The frontend is built with Next.js.
 
 ## Table of Contents
 
-- [Overview](#overview)
-- [Features](#features)
-- [Architecture](#architecture)
-- [Tech Stack](#tech-stack)
-- [Prerequisites](#prerequisites)
-- [Getting Started](#getting-started)
-- [Environment Variables](#environment-variables)
-- [Project Structure](#project-structure)
-- [API Reference](#api-reference)
+[Overview](#overview) · [Features](#features) · [Architecture](#architecture) · [Tech Stack](#tech-stack) · [Prerequisites](#prerequisites) · [Getting Started](#getting-started) · [Environment Variables](#environment-variables) · [Project Structure](#project-structure) · [API Reference](#api-reference)
+
+---
 
 ## Overview
 
@@ -30,26 +26,20 @@ RAG-Chat lets you chat with the contents of your PDF files. Instead of relying o
 
 ## Architecture
 
-```
-Browser (Next.js)
-  Upload PDF -> Chat UI -> Document sidebar
-        |
-        | HTTP (Axios)
-        v
-FastAPI backend
-  POST /api/documents/upload
-    PyMuPDF -> chunk text -> Gemini embeddings -> pgvector
-  POST /api/chat
-    embed question -> pgvector similarity search
-    -> Gemini generates answer -> save to database
-  GET    /api/documents
-  GET    /api/chat/{document_id}
-  DELETE /api/documents/{id}
-        |
-        | SQLAlchemy + psycopg
-        v
-PostgreSQL + pgvector
-  Tables: documents, chunks, chat_history
+```mermaid
+flowchart TD
+    browser["<b>Browser (Next.js)</b><br/>Upload PDF → Chat UI → Document sidebar"]
+
+    subgraph backend["FastAPI backend"]
+        upload["<b>POST /api/documents/upload</b><br/>PyMuPDF → chunk text → Gemini embeddings → pgvector"]
+        chat["<b>POST /api/chat</b><br/>embed question → pgvector similarity search<br/>→ Gemini generates answer → save to database"]
+        other["GET /api/documents<br/>GET /api/chat/{document_id}<br/>DELETE /api/documents/{id}"]
+    end
+
+    db[("PostgreSQL + pgvector<br/>Tables: documents, chunks, chat_history")]
+
+    browser -- "HTTP (Axios)" --> backend
+    backend -- "SQLAlchemy + psycopg" --> db
 ```
 
 ## Tech Stack
@@ -58,25 +48,27 @@ PostgreSQL + pgvector
 
 | Technology | Purpose |
 | --- | --- |
-| [Next.js 16](https://nextjs.org) | React framework (App Router) |
-| [React 19](https://react.dev) | UI library |
-| [TypeScript](https://www.typescriptlang.org) | Static typing |
-| [Tailwind CSS v4](https://tailwindcss.com) | Styling |
-| [Axios](https://axios-http.com) | HTTP client with interceptors |
-| [Lucide React](https://lucide.dev) | Icons |
+| [![Next.js 16](https://img.shields.io/badge/Next.js%2016-000000?style=flat-square&logo=nextdotjs&logoColor=white)](https://nextjs.org) | React framework (App Router) |
+| [![React 19](https://img.shields.io/badge/React%2019-20232A?style=flat-square&logo=react&logoColor=61DAFB)](https://react.dev) | UI library |
+| [![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org) | Static typing |
+| [![Tailwind CSS v4](https://img.shields.io/badge/Tailwind%20CSS%20v4-06B6D4?style=flat-square&logo=tailwindcss&logoColor=white)](https://tailwindcss.com) | Styling |
+| [![Axios](https://img.shields.io/badge/Axios-5A29E4?style=flat-square&logo=axios&logoColor=white)](https://axios-http.com) | HTTP client with interceptors |
+| [![Lucide React](https://img.shields.io/badge/Lucide%20React-F56565?style=flat-square&logo=lucide&logoColor=white)](https://lucide.dev) | Icons |
 
 ### Backend
 
 | Technology | Purpose |
 | --- | --- |
-| [FastAPI](https://fastapi.tiangolo.com) | Async REST API framework |
-| [Google Gemini (`google-genai`)](https://ai.google.dev) | Text embeddings and answer generation |
-| [PostgreSQL + pgvector](https://github.com/pgvector/pgvector) | Vector similarity search |
-| [SQLAlchemy 2](https://www.sqlalchemy.org) | ORM and database access |
-| [Alembic](https://alembic.sqlalchemy.org) | Database migrations |
-| [PyMuPDF](https://pymupdf.readthedocs.io) | PDF parsing and text extraction |
-| [Uvicorn](https://www.uvicorn.org) | ASGI server |
-| [Python 3.14+](https://www.python.org) | Runtime |
+| [![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com) | Async REST API framework |
+| [![Google Gemini (google-genai)](https://img.shields.io/badge/Google%20Gemini%20(google--genai)-8E75B2?style=flat-square&logo=googlegemini&logoColor=white)](https://ai.google.dev) | Text embeddings and answer generation |
+| [![PostgreSQL + pgvector](https://img.shields.io/badge/PostgreSQL%20%2B%20pgvector-4169E1?style=flat-square&logo=postgresql&logoColor=white)](https://github.com/pgvector/pgvector) | Vector similarity search |
+| [![SQLAlchemy 2](https://img.shields.io/badge/SQLAlchemy%202-D71F00?style=flat-square&logo=sqlalchemy&logoColor=white)](https://www.sqlalchemy.org) | ORM and database access |
+| [![Alembic](https://img.shields.io/badge/Alembic-6BA81E?style=flat-square)](https://alembic.sqlalchemy.org) | Database migrations |
+| [![PyMuPDF](https://img.shields.io/badge/PyMuPDF-B31B1B?style=flat-square)](https://pymupdf.readthedocs.io) | PDF parsing and text extraction |
+| [![Uvicorn](https://img.shields.io/badge/Uvicorn-2094F3?style=flat-square)](https://www.uvicorn.org) | ASGI server |
+| [![Python 3.14+](https://img.shields.io/badge/Python%203.14%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org) | Runtime |
+
+---
 
 ## Prerequisites
 
@@ -122,10 +114,10 @@ Create your environment file, then edit `.env` using the [Environment Variables]
 cp .env.example .env
 ```
 
-Create the database referenced by `DATABASE_URL`, then start the development
-server. The API initializes its tables on startup. If the application role
-cannot create extensions, enable `vector` in that database as an administrator
-first.
+Create the database referenced by `DATABASE_URL`, then start the development server. The API initializes its tables on startup.
+
+> [!NOTE]
+> If the application role cannot create extensions, enable `vector` in that database as an administrator first.
 
 ```bash
 uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
@@ -149,8 +141,7 @@ Install dependencies:
 npm ci
 ```
 
-Create `client/.env.local` if your API runs at a different URL than the default
-shown below.
+Create `client/.env.local` if your API runs at a different URL than the default shown below.
 
 Start the development server:
 
@@ -159,6 +150,8 @@ npm run dev
 ```
 
 The app runs at `http://localhost:3000`.
+
+---
 
 ## Environment Variables
 
@@ -178,20 +171,15 @@ The app runs at `http://localhost:3000`.
 
 ### Containers
 
-For Docker Compose, copy the root `.env.example` to `.env`, fill in the three
-values, and run `docker compose up --build`. Use the same PostgreSQL password
-in `POSTGRES_PASSWORD` and `DATABASE_URL`, with URL encoding in the connection
-string. PostgreSQL uses `POSTGRES_PASSWORD` when initializing a new volume. For
-an existing database, rotate the PostgreSQL role password and update the
-connection string to match.
+For Docker Compose, copy the root `.env.example` to `.env`, fill in the three values, and run `docker compose up --build`. Use the same PostgreSQL password in `POSTGRES_PASSWORD` and `DATABASE_URL`, with URL encoding in the connection string. PostgreSQL uses `POSTGRES_PASSWORD` when initializing a new volume. For an existing database, rotate the PostgreSQL role password and update the connection string to match.
 
-For Kubernetes, supply a Secret named `ragchat-secrets` in the deployment
-namespace with `POSTGRES_PASSWORD`, `DATABASE_URL`, and `GEMINI_API_KEY`. Use
-`postgres` as the database hostname in the connection string.
+For Kubernetes, supply a Secret named `ragchat-secrets` in the deployment namespace with `POSTGRES_PASSWORD`, `DATABASE_URL`, and `GEMINI_API_KEY`. Use `postgres` as the database hostname in the connection string.
+
+---
 
 ## Project Structure
 
-```
+```text
 RAG-Chat/
 ├── client/                      # Next.js frontend
 │   ├── app/
