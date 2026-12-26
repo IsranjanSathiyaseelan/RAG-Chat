@@ -24,24 +24,6 @@ RAG-Chat lets you chat with the contents of your PDF files. Instead of relying o
 - **Responsive UI:** The layout adapts to mobile screens, with a drawer for navigation.
 - **Graceful error handling:** If the backend is unavailable, the app shows a clear message instead of a raw error.
 
-## Architecture
-
-```mermaid
-flowchart TD
-    browser["<b>Browser (Next.js)</b><br/>Upload PDF → Chat UI → Document sidebar"]
-
-    subgraph backend["FastAPI backend"]
-        upload["<b>POST /api/documents/upload</b><br/>PyMuPDF → chunk text → Gemini embeddings → pgvector"]
-        chat["<b>POST /api/chat</b><br/>embed question → pgvector similarity search<br/>→ Gemini generates answer → save to database"]
-        other["GET /api/documents<br/>GET /api/chat/{document_id}<br/>DELETE /api/documents/{id}"]
-    end
-
-    db[("PostgreSQL + pgvector<br/>Tables: documents, chunks, chat_history")]
-
-    browser -- "HTTP (Axios)" --> backend
-    backend -- "SQLAlchemy + psycopg" --> db
-```
-
 ## Tech Stack
 
 ### Frontend
